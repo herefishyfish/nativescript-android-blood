@@ -45,7 +45,7 @@ Gradle runs these steps in order:
 2. `generateNsMetadata` writes `treeNodeStream.dat`, `treeStringsStream.dat`, `treeValueStream.dat`, and `nsClassFacts.tsv` into `android-host/app/build/ns-metadata`.
 3. `buildNsBloodGen` compiles `ns.blood.gen.main` into `android-host/build/ns-tools/ns-blood-gen` (`ns-blood-gen.exe` on Windows).
 4. `generateNsBlood` scans `examples/hello-blood-activity/src` with `--min-sdk` set to `android.defaultConfig.minSdk` and writes `examples/hello-blood-activity/src/gen/bindings.blood`, `examples/hello-blood-activity/src/gen/dispatch.blood`, Java proxies under `android-host/app/build/generated/ns_sbg`, and R8 rules at `android-host/app/build/generated/ns_sbg_rules/ns-keep-rules.pro`.
-5. `generateBloodRuntime` writes `com/tns/BloodRuntime.java`, which loads `libhello_blood_activity.so`, registers proxies with a `PhantomReference` cleaner thread, and exposes `BloodRuntime.release(long)`.
+5. `generateBloodRuntime` writes `com/tns/BloodRuntime.java`, which loads `libhello_blood_activity.so`, initializes the `JniCache` handle with `initCache()`, registers proxies by integer `typeId` with a `PhantomReference` cleaner thread, and exposes `cachePtr()` and `release(long)`.
 6. `bloodBuildAndroid` stages `packages/ns-android-runtime` and `examples/hello-blood-activity` into `android-host/app/build/blood-workspace` and runs `blood build hello_blood_activity --target android-arm64 --emit cdylib --release` to write `android-host/app/src/main/jniLibs/arm64-v8a/libhello_blood_activity.so`.
 7. The Android Gradle plugin compiles Java, runs R8 on release builds, and packages the APK under `android-host/app/build/outputs/apk`.
 
@@ -70,7 +70,7 @@ Those commands do not require Gradle or an Android SDK. They test against the me
 | Path | Responsibility |
 | --- | --- |
 | `packages/ns-android-metadata` | Parses `treeNodeStream.dat`, `treeStringsStream.dat`, `treeValueStream.dat`, and `nsClassFacts.tsv`. |
-| `packages/ns-android-runtime` | Provides the `Jni` effect service, the `LiveJni` vtable layer, UTF-16 conversion, and reference wrappers. |
+| `packages/ns-android-runtime` | Provides the `Jni` effect service, the `LiveJni` vtable layer, `JniCache`, UTF-16 conversion, and reference wrappers. |
 | `packages/ns-sbg-emit` | Turns a proxy manifest into Java subclasses and interface implementations under `com.tns.gen`. |
 | `packages/ns-android-bindgen` | Scans Blood source files, resolves Java overrides, and emits bindings, dispatch code, proxy manifests, and R8 rules. |
 | `packages/ns-blood-gen` | CLI tool that loads metadata, runs `ns-android-bindgen`, and invokes `ns-sbg-emit`. |
@@ -118,7 +118,11 @@ Because Blood has no automatic superclass coercion, call generated helpers such 
 
 Hold back-references from listeners to views with `WeakRef` (`label.downgrade()?`). A strong reference cycle between a view and its listener prevents both from being freed.
 
-Generated proxies register themselves with `com.tns.BloodRuntime.registerInstance`, which tracks each proxy with a `PhantomReference` and a daemon `ReferenceQueue` cleaner thread instead of Java `finalize()`. Call `com.tns.BloodRuntime.release(proxy.__bloodHandle())` to release a proxy immediately. When `releaseInstance` runs, it invokes an optional `pub fn TypeName.on_release(mut item: TypeName)` hook (or non-`mut`), deletes every `WeakRef`, `GlobalRef`, `Option<WeakRef>`, and `Option<GlobalRef>` field on the struct, deletes the proxy `this_weak` reference, and retires the `std.hot` box.
+`LiveJni` caches global `jclass` references, `jmethodID` and `jfieldID` handles, the app `ClassLoader`, and `Build.VERSION.SDK_INT` in a process-wide `JniCache`. `ns-android-bindgen` assigns dense `u64` class and member slot indices to every generated binding call, `super_<method>` helper, and `into_java` constructor, and `ns_init_cache` sizes the cache arrays to match. Internal runtime lookups use fallback maps keyed by class and member name.
+
+Generated proxies declare one `private static native` method per override (`n0`, `n1`, and so on) with unboxed parameter and return types. `ns-android-bindgen` emits one matching `@export` function per override with `enter_void`, `enter_bool`, `enter_i8`, `enter_u16`, `enter_i16`, `enter_i32`, `enter_i64`, `enter_f32`, `enter_f64`, or `enter_obj`, so callbacks cross JNI without argument arrays, method-name strings, or primitive boxing.
+
+Generated proxies register themselves with `com.tns.BloodRuntime.registerInstance(typeId, this)`, which passes the integer `typeId` and `CACHE_PTR` to `initInstance` and tracks each proxy with a `PhantomReference` and a daemon `ReferenceQueue` cleaner thread instead of Java `finalize()`. Call `com.tns.BloodRuntime.release(proxy.__bloodHandle())` to release a proxy immediately. When `releaseInstance` runs, it invokes an optional `pub fn TypeName.on_release(mut item: TypeName)` hook (or non-`mut`), deletes every `WeakRef`, `GlobalRef`, `Option<WeakRef>`, and `Option<GlobalRef>` field on the struct, deletes the proxy `this_weak` reference, and retires the `std.hot` box.
 
 `ns-blood-gen` accepts `--min-sdk <N>` (default `28`). When `nsClassFacts.tsv` records a `since` level above `min_sdk` for a class, method, field, or `super_<method>` helper, `ns-android-bindgen` adds `android.api.Api<N>` to the generated `needs` clause and calls `Api<N>.level()` at entry. Wrap calls to gated APIs with `android.api.Check<N>`:
 

@@ -180,8 +180,11 @@ import java.lang.ref.ReferenceQueue;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class BloodRuntime {
+    private static final long CACHE_PTR;
+
     static {
         System.loadLibrary("${name}");
+        CACHE_PTR = initCache();
         Thread cleaner = new Thread(BloodRuntime::drainQueue, "BloodRuntime-Cleaner");
         cleaner.setDaemon(true);
         cleaner.start();
@@ -194,6 +197,10 @@ public final class BloodRuntime {
 
     private BloodRuntime() {}
 
+    public static long cachePtr() {
+        return CACHE_PTR;
+    }
+
     private static void drainQueue() {
         while (true) {
             try {
@@ -202,7 +209,7 @@ public final class BloodRuntime {
                 ref.clear();
                 if (ptr != null && ptr != 0L) {
                     BY_PTR.remove(ptr, ref);
-                    releaseInstance(ptr);
+                    releaseInstance(CACHE_PTR, ptr);
                 }
             } catch (InterruptedException ignored) {
                 // Keep draining until the process exits.
@@ -225,8 +232,8 @@ public final class BloodRuntime {
         return 0L;
     }
 
-    public static long registerInstance(String bloodType, Object javaThis) {
-        long ptr = initInstance(bloodType, javaThis, takePendingPtr());
+    public static long registerInstance(int typeId, Object javaThis) {
+        long ptr = initInstance(CACHE_PTR, typeId, javaThis, takePendingPtr());
         if (ptr != 0L) {
             PhantomReference<Object> ref = new PhantomReference<>(javaThis, REF_QUEUE);
             LIVE_REFS.put(ref, ptr);
@@ -246,14 +253,13 @@ public final class BloodRuntime {
         Long removed = LIVE_REFS.remove(ref);
         ref.clear();
         if (removed != null && removed != 0L) {
-            releaseInstance(removed);
+            releaseInstance(CACHE_PTR, removed);
         }
     }
 
-    public static native long initInstance(String bloodType, Object javaThis, long pendingPtr);
-    public static native void callVoid(long ptr, String method, Object... args);
-    public static native Object callObject(long ptr, String method, Object... args);
-    public static native void releaseInstance(long ptr);
+    private static native long initCache();
+    private static native long initInstance(long cachePtr, int typeId, Object javaThis, long pendingPtr);
+    private static native void releaseInstance(long cachePtr, long ptr);
 }
 """
     }

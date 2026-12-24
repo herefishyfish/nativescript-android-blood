@@ -6,6 +6,6 @@ Package {
         Dep { name: "ns_android_runtime", caps: [], allow_ffi: true },
     ]
     ffi: Ffi {
-        symbols: ["JNI_OnLoad", "Java_com_tns_BloodRuntime_*"]
+        symbols: ["JNI_OnLoad", "Java_com_tns_*"]
     }
 }

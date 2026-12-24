@@ -207,25 +207,42 @@ test "generate emits bindings, dispatch, manifest, and keep rules for hello_bloo
         assert out.bindings_blood.contains("android/view/View$$$$OnClickListener")
         assert !out.bindings_blood.contains("java.lang.CharSequence")
 
+        assert out.bindings_blood.contains("ns.android.runtime.Jni.call_void(0u64, ")
+        assert out.bindings_blood.contains("ns.android.runtime.Jni.new_object(")
+        assert !out.bindings_blood.contains("ns.android.runtime.Jni.call_void(\"")
+        assert !out.bindings_blood.contains("ns.android.runtime.Jni.new_object(\"")
+
         assert out.dispatch_blood.contains("priv enum NsProxyInstance")
         assert out.dispatch_blood.contains("pub fn MainActivity.super_on_create(this: android.app.Activity, a0: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
-        assert out.dispatch_blood.contains("ns.android.runtime.Jni.call_nonvirtual_void(\"android/app/Activity\", this.raw, \"onCreate\", \"(Landroid/os/Bundle;)V\", [if a0 is .Some(v) { ns.android.runtime.JValue.from_obj(v.raw) } else { ns.android.runtime.JValue.null() }])?")
+        assert out.dispatch_blood.contains("ns.android.runtime.Jni.call_nonvirtual_void(")
+        assert out.dispatch_blood.contains("\"android/app/Activity\", this.raw, \"onCreate\", \"(Landroid/os/Bundle;)V\", [if a0 is .Some(v) { ns.android.runtime.JValue.from_obj(v.raw) } else { ns.android.runtime.JValue.null() }])?")
         assert out.dispatch_blood.contains("ns.android.runtime.Jni.delete_weak_ref(v.label_weak)")
         assert out.dispatch_blood.contains("pub fn MainActivity.into_java(move item: MainActivity)")
         assert out.dispatch_blood.contains("pub fn CountTaps.into_java(move item: CountTaps)")
+        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_initCache")
+        assert out.dispatch_blood.contains("ns.android.runtime.create_jni_cache(")
         assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_initInstance")
-        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_callVoid")
-        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_callObject")
+        assert out.dispatch_blood.contains("0i32 => NsProxyInstance.MainActivity")
         assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_releaseInstance")
+        assert out.dispatch_blood.contains("Java_com_tns_gen_android_app_Activity_1MainActivity_n0")
+        assert out.dispatch_blood.contains("Java_com_tns_gen_android_view_View_1OnClickListener_1CountTaps_n0")
         assert out.dispatch_blood.contains("let a_0: Option<android.os.Bundle>")
+        assert !out.dispatch_blood.contains("callVoid")
+        assert !out.dispatch_blood.contains("callObject")
+        assert !out.dispatch_blood.contains("unbox_")
+        assert !out.dispatch_blood.contains("Jni.box_")
 
         assert out.manifest.classes.len() == 2
+        assert out.manifest.classes[0].type_id == 0i32
         assert out.manifest.classes[0].proxy == "com/tns/gen/android/app/Activity_MainActivity"
         assert out.manifest.classes[0].methods.len() == 1
         assert out.manifest.classes[0].methods[0].signature == "(Landroid/os/Bundle;)V"
+        assert out.manifest.classes[0].methods[0].native_name == "n0"
         assert out.manifest.classes[0].methods[0].call_super == .Before
+        assert out.manifest.classes[1].type_id == 1i32
         assert out.manifest.classes[1].proxy == "com/tns/gen/android/view/View_OnClickListener_CountTaps"
         assert out.manifest.classes[1].is_interface
+        assert out.manifest.classes[1].methods[0].native_name == "n0"
         assert out.manifest.classes[1].methods[0].is_abstract
 
         assert out.keep_rules.contains("-keep class com.tns.BloodRuntime { *; }")
@@ -275,27 +292,49 @@ test "override resolution disambiguates overloads and handles non-void returns" 
         src.push("@java.override(on_touch_event)\n")
         src.push("pub struct MyBtn {}\n")
         src.push("pub fn MyBtn.on_touch_event(mut me: MyBtn, ev: android.view_.MotionEvent) -> bool { true }\n")
+        src.push("@java.extend(\"android.view.View\")\n")
+        src.push("@java.override(on_touch_event, on_size_changed: \"after\")\n")
+        src.push("pub struct Dial {}\n")
+        src.push("pub fn Dial.on_touch_event(mut d: Dial, ev: android.view_.MotionEvent) -> bool { true }\n")
+        src.push("pub fn Dial.on_size_changed(mut d: Dial, w: i32, h: i32, oldw: i32, oldh: i32) {}\n")
         scan.add_source(src)?
         scan.finalize()?
 
         let out = generate(metadata, [], scan, 28u32)?
-        assert out.manifest.classes.len() == 2
+        assert out.manifest.classes.len() == 3
         let group = out.manifest.classes[0]
+        assert group.type_id == 0i32
         assert group.methods.len() == 2
         assert group.methods[0].signature == "(Landroid/view/View;I)V"
-        assert group.methods[0].dispatch == "addView"
+        assert group.methods[0].native_name == "n0"
         assert group.methods[1].signature == "(Landroid/view/View;Landroid/view/ViewGroup$$LayoutParams;)V"
-        assert group.methods[1].dispatch == "addView_2"
+        assert group.methods[1].native_name == "n1"
 
         let btn = out.manifest.classes[1]
+        assert btn.type_id == 1i32
         assert btn.methods.len() == 1
         assert btn.methods[0].signature == "(Landroid/view/MotionEvent;)Z"
+        assert btn.methods[0].native_name == "n0"
         assert btn.methods[0].call_super == .Never
-        assert out.dispatch_blood.contains("ns.android.runtime.Jni.box_bool(ret_val)?")
+
+        let dial = out.manifest.classes[2]
+        assert dial.type_id == 2i32
+        assert dial.proxy == "com/tns/gen/android/view/View_Dial"
+        assert dial.methods.len() == 2
+        assert dial.methods[0].native_name == "n0"
+        assert dial.methods[1].native_name == "n1"
+        assert out.dispatch_blood.contains("@export(\"Java_com_tns_gen_android_view_View_1Dial_n0\")\npub fn ns_cb_2_n0(env: u64, cls: u64, ptr: i64, cache_ptr: i64, p_0: u64) -> u8")
+        assert out.dispatch_blood.contains("ns.android.runtime.enter_bool(64i32, || -> Result<bool, ns.android.runtime.JavaError>")
+        assert out.dispatch_blood.contains("@export(\"Java_com_tns_gen_android_view_View_1Dial_n1\")\npub fn ns_cb_2_n1(env: u64, cls: u64, ptr: i64, cache_ptr: i64, p_0: i32, p_1: i32, p_2: i32, p_3: i32)")
         assert out.dispatch_blood.contains("pub fn MyGroup.super_add_view(this: android.view_.ViewGroup, a0: android.view_.View, a1: i32)")
         assert out.dispatch_blood.contains("pub fn MyGroup.super_add_view_view_layout_params(this: android.view_.ViewGroup, a0: android.view_.View, a1: android.view_.ViewGroup_LayoutParams)")
         assert out.dispatch_blood.contains("pub fn MyBtn.super_on_touch_event(this: android.widget.Button, a0: android.view_.MotionEvent) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
-        assert out.dispatch_blood.contains("ns.android.runtime.Jni.call_nonvirtual_bool(\"android/widget/Button\", this.raw, \"onTouchEvent\", \"(Landroid/view/MotionEvent;)Z\", [ns.android.runtime.JValue.from_obj(a0.raw)])?")
+        assert out.dispatch_blood.contains("ns.android.runtime.Jni.call_nonvirtual_bool(")
+        assert out.dispatch_blood.contains("\"android/widget/Button\", this.raw, \"onTouchEvent\", \"(Landroid/view/MotionEvent;)Z\", [ns.android.runtime.JValue.from_obj(a0.raw)])?")
+        assert !out.dispatch_blood.contains("callVoid")
+        assert !out.dispatch_blood.contains("callObject")
+        assert !out.dispatch_blood.contains("unbox_")
+        assert !out.dispatch_blood.contains("Jni.box_")
     }
 }
 
