@@ -277,3 +277,76 @@ test "bad_input_is_an_error_not_a_panic" {
     }
     }
 }
+
+test "api_level_since_records_and_inheritance" {
+    let tsv = "C\tandroid/app/Activity\t33\t\nS\t26\nM\tonCreate(Landroid/os/Bundle;)V\t4\nMS\tgetOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;\t33\nMS\toldMethod()V\t21\nFS\tNEW_FIELD\t31\nFS\tOLD_FIELD\t14\nC\tandroid/view/ViewGroup\t1057\t\n"
+    let facts = ClassFacts.parse(tsv)?
+
+    assert facts.class_since("android/app/Activity") == 26u32
+    assert facts.method_since("android/app/Activity", "getOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;") == 33u32
+    assert facts.method_since("android/app/Activity", "oldMethod()V") == 26u32
+    assert facts.method_since("android/app/Activity", "onCreate(Landroid/os/Bundle;)V") == 26u32
+    assert facts.field_since("android/app/Activity", "NEW_FIELD") == 31u32
+    assert facts.field_since("android/app/Activity", "OLD_FIELD") == 26u32
+    assert facts.field_since("android/app/Activity", "RESULT_OK") == 26u32
+
+    assert facts.class_since("android/view/ViewGroup") == 1u32
+    assert facts.method_since("android/view/ViewGroup", "missing()V") == 1u32
+    assert facts.field_since("android/view/ViewGroup", "MISSING") == 1u32
+    assert facts.class_since("no/such/Class") == 1u32
+    assert facts.method_since("no/such/Class", "m()V") == 1u32
+    assert facts.field_since("no/such/Class", "F") == 1u32
+
+    provide { std.sys.SystemFs } {
+        let raw = load_fixture_raw()?
+        let without = Metadata.parse(raw.0.clone(), raw.1.clone(), raw.2.clone())?
+        let a0 = without.find_class("android.app.Activity") ?? { assert false; 0u32 }
+        assert without.class_since(a0) == 1u32
+        assert without.method_since(a0, "getOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;") == 1u32
+        assert without.field_since(a0, "NEW_FIELD") == 1u32
+
+        let with_api = Metadata.with_facts(move without, move facts)
+        let a1 = with_api.find_class("android.app.Activity") ?? { assert false; 0u32 }
+        assert with_api.class_since(a1) == 26u32
+        assert with_api.method_since(a1, "getOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;") == 33u32
+        assert with_api.method_since(a1, "oldMethod()V") == 26u32
+        assert with_api.field_since(a1, "NEW_FIELD") == 31u32
+        assert with_api.field_since(a1, "OLD_FIELD") == 26u32
+
+        let vg = with_api.find_class("android.view.ViewGroup") ?? { assert false; 0u32 }
+        assert with_api.class_since(vg) == 1u32
+        assert with_api.method_since(vg, "missing()V") == 1u32
+        assert with_api.field_since(vg, "MISSING") == 1u32
+
+        let fixture = load_fixture()?
+        let af = fixture.find_class("android.app.Activity") ?? { assert false; 0u32 }
+        assert fixture.class_since(af) == 1u32
+        assert fixture.method_since(af, "onCreate(Landroid/os/Bundle;)V") == 1u32
+        assert fixture.field_since(af, "RESULT_OK") == 1u32
+    }
+}
+
+test "malformed_since_records_are_rejected" {
+    let bad_lines: Vec<str> = [
+        "S\t33\n",
+        "MS\tm()V\t33\n",
+        "FS\tF\t33\n",
+        "C\tfoo/Bar\t1\t\nS\n",
+        "C\tfoo/Bar\t1\t\nS\t33\textra\n",
+        "C\tfoo/Bar\t1\t\nS\t0\n",
+        "C\tfoo/Bar\t1\t\nS\tabc\n",
+        "C\tfoo/Bar\t1\t\nS\t4294967296\n",
+        "C\tfoo/Bar\t1\t\nMS\tm()V\n",
+        "C\tfoo/Bar\t1\t\nMS\tm()V\t33\textra\n",
+        "C\tfoo/Bar\t1\t\nMS\tm()V\t0\n",
+        "C\tfoo/Bar\t1\t\nMS\tm()V\t-1\n",
+        "C\tfoo/Bar\t1\t\nFS\tF\n",
+        "C\tfoo/Bar\t1\t\nFS\tF\t33\textra\n",
+        "C\tfoo/Bar\t1\t\nFS\tF\t0\n",
+        "C\tfoo/Bar\t1\t\nFS\tF\tbad\n",
+    ]
+    for bad in bad_lines {
+        let r = try ClassFacts.parse(bad)
+        assert r.is_err()
+    }
+}

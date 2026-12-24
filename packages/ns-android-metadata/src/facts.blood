@@ -8,8 +8,11 @@ pub const ACC_ABSTRACT: u32 = 0x400
 
 pub struct ClassFactEntry {
     pub access: u32,
+    pub since: u32,
     pub interfaces: Vec<str>,
     pub methods: Map<str, u32>,
+    pub method_since: Map<str, u32>,
+    pub field_since: Map<str, u32>,
 }
 
 pub struct ClassFacts {
@@ -49,6 +52,18 @@ fn split_non_empty_csv(s: view str) -> Vec<str> {
     out
 }
 
+fn parse_since(s: view str) -> u32 fails { MetadataError } {
+    let v = parse_u32_flag(s)?
+    if v == 0 {
+        fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+    }
+    v
+}
+
+fn max_u32(a: u32, b: u32) -> u32 {
+    if a >= b { a } else { b }
+}
+
 pub fn ClassFacts.parse(text: str) -> ClassFacts fails { MetadataError } {
     let classes: Map<str, ClassFactEntry> = Map.new()
     let cur_name = ""
@@ -68,13 +83,40 @@ pub fn ClassFacts.parse(text: str) -> ClassFacts fails { MetadataError } {
             cur_name = fields[1].to_owned()
             cur_entry = .Some(ClassFactEntry {
                 access,
+                since: 1u32,
                 interfaces: split_non_empty_csv(fields[3]),
                 methods: Map.new(),
+                method_since: Map.new(),
+                field_since: Map.new(),
             })
+        } else if fields.len() == 2 && fields[0] == "S" {
+            let since = parse_since(fields[1])?
+            if std.mem.take(mut cur_entry) is .Some(entry) {
+                entry.since = max_u32(entry.since, since)
+                cur_entry = .Some(move entry)
+            } else {
+                fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+            }
         } else if fields.len() == 3 && fields[0] == "M" {
             let access = parse_u32_flag(fields[2])?
             if std.mem.take(mut cur_entry) is .Some(entry) {
                 entry.methods.insert(fields[1].to_owned(), access)
+                cur_entry = .Some(move entry)
+            } else {
+                fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+            }
+        } else if fields.len() == 3 && fields[0] == "MS" {
+            let since = parse_since(fields[2])?
+            if std.mem.take(mut cur_entry) is .Some(entry) {
+                entry.method_since.insert(fields[1].to_owned(), since)
+                cur_entry = .Some(move entry)
+            } else {
+                fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+            }
+        } else if fields.len() == 3 && fields[0] == "FS" {
+            let since = parse_since(fields[2])?
+            if std.mem.take(mut cur_entry) is .Some(entry) {
+                entry.field_since.insert(fields[1].to_owned(), since)
                 cur_entry = .Some(move entry)
             } else {
                 fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
@@ -107,5 +149,26 @@ pub fn ClassFacts.method_access(f: ClassFacts, class_jni: str, method_and_sig: s
     match f.classes.get_view_str(class_jni) {
         .Some(entry) => .Some(entry.methods.get_cloned_str(method_and_sig) ?? ACC_PUBLIC),
         .None => .None,
+    }
+}
+
+pub fn ClassFacts.class_since(f: ClassFacts, class_jni: str) -> u32 {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => entry.since,
+        .None => 1u32,
+    }
+}
+
+pub fn ClassFacts.method_since(f: ClassFacts, class_jni: str, method_and_sig: str) -> u32 {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => max_u32(entry.since, entry.method_since.get_cloned_str(method_and_sig) ?? 1u32),
+        .None => 1u32,
+    }
+}
+
+pub fn ClassFacts.field_since(f: ClassFacts, class_jni: str, field_name: str) -> u32 {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => max_u32(entry.since, entry.field_since.get_cloned_str(field_name) ?? 1u32),
+        .None => 1u32,
     }
 }

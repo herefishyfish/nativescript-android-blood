@@ -3,10 +3,15 @@ buildscript {
     dependencies { classpath 'org.ow2.asm:asm:9.7' }
 }
 
+import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.FieldVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
+import javax.xml.parsers.SAXParserFactory
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -33,6 +38,7 @@ abstract class GenerateNsMetadata extends DefaultTask {
     @Classpath abstract ConfigurableFileCollection getGenerator()
     @Classpath abstract ConfigurableFileCollection getLibraries()
     @Optional @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getWhitelist()
+    @Optional @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getApiVersions()
     @OutputDirectory abstract DirectoryProperty getOutputDir()
     @Inject abstract ExecOperations getExec()
     @Inject abstract FileSystemOperations getFs()
@@ -63,11 +69,107 @@ abstract class GenerateNsMetadata extends DefaultTask {
         def patterns = whitelist.present ? whitelist.get().asFile.readLines().findAll { it.contains(':') }.collect {
             java.util.regex.Pattern.compile(it.trim().replace('.', '/').replace(':', '/').replace('*', '.*') + /(\$.*)?/)
         } : null
-        new File(out, 'nsClassFacts.tsv').withWriter('UTF-8') { w -> writeFacts(jars, patterns, w) }
+        def apiSince = apiVersions.present ? parseApiVersions(apiVersions.get().asFile) : [:]
+        new File(out, 'nsClassFacts.tsv').withWriter('UTF-8') { w -> writeFacts(jars, patterns, apiSince, w) }
         out.listFiles().sort().each { logger.lifecycle("ns-metadata: ${it.name} ${it.length()} bytes") }
     }
 
-    static void writeFacts(Collection<File> jars, Collection<java.util.regex.Pattern> patterns, Writer w) {
+    static class ApiClassSince {
+        int since = 1
+        Map<String, Integer> methods = [:]
+        Map<String, Integer> fields = [:]
+    }
+
+    static int parseSince(String raw) {
+        if (raw == null) return 1
+        def s = raw.trim()
+        if (s.isEmpty()) return 1
+        int end = s.length()
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i)
+            if (c == ('.' as char) || c == (':' as char)) {
+                end = i
+                break
+            }
+        }
+        if (end == 0) return 1
+        try {
+            int v = Integer.parseInt(s.substring(0, end))
+            return v > 1 ? v : 1
+        } catch (NumberFormatException ignored) {
+            return 1
+        }
+    }
+
+    static int parseElementSince(Attributes attrs) {
+        def raw = attrs.getValue('since')
+        if (raw != null && !raw.trim().isEmpty()) {
+            return parseSince(raw)
+        }
+        def sdks = attrs.getValue('sdks')
+        if (sdks != null) {
+            for (String part : sdks.split(',')) {
+                def trimmed = part.trim()
+                if (trimmed.startsWith('0:')) {
+                    return parseSince(trimmed.substring(2))
+                }
+            }
+        }
+        return 1
+    }
+
+    static Map<String, ApiClassSince> parseApiVersions(File file) {
+        def out = new HashMap<String, ApiClassSince>()
+        def spf = SAXParserFactory.newInstance()
+        spf.setNamespaceAware(false)
+        spf.newSAXParser().parse(file, new DefaultHandler() {
+            ApiClassSince current = null
+            @Override void startElement(String uri, String localName, String qName, Attributes attrs) {
+                if (qName == 'class') {
+                    def name = attrs.getValue('name')
+                    if (name != null && !name.isEmpty()) {
+                        current = new ApiClassSince(since: GenerateNsMetadata.parseElementSince(attrs))
+                        out.put(name, current)
+                    } else {
+                        current = null
+                    }
+                } else if (current != null && qName == 'method') {
+                    def name = attrs.getValue('name')
+                    int s = GenerateNsMetadata.parseElementSince(attrs)
+                    if (name != null && s > 1) {
+                        current.methods.put(name, s)
+                    }
+                } else if (current != null && qName == 'field') {
+                    def name = attrs.getValue('name')
+                    int s = GenerateNsMetadata.parseElementSince(attrs)
+                    if (name != null && s > 1) {
+                        current.fields.put(name, s)
+                    }
+                }
+            }
+            @Override void endElement(String uri, String localName, String qName) {
+                if (qName == 'class') current = null
+            }
+        })
+        return out
+    }
+
+    static boolean isRequiresApi(String desc) {
+        return desc == 'Landroidx/annotation/RequiresApi;' || desc == 'Landroid/annotation/RequiresApi;'
+    }
+
+    static AnnotationVisitor requiresApiVisitor(java.util.function.IntConsumer onApi) {
+        return new AnnotationVisitor(Opcodes.ASM9) {
+            @Override void visit(String attrName, Object value) {
+                if ((attrName == 'value' || attrName == 'api') && value instanceof Number) {
+                    int v = ((Number) value).intValue()
+                    if (v > 1) onApi.accept(v)
+                }
+            }
+        }
+    }
+
+    static void writeFacts(Collection<File> jars, Collection<java.util.regex.Pattern> patterns, Map<String, ApiClassSince> apiSince, Writer w) {
         int interesting = Opcodes.ACC_ABSTRACT | Opcodes.ACC_FINAL
         def seen = new HashSet<String>()
         jars.sort { it.name }.each { file ->
@@ -79,16 +181,66 @@ abstract class GenerateNsMetadata extends DefaultTask {
                     def reader = zip.getInputStream(entry).withCloseable { new ClassReader(it.bytes) }
                     if (!seen.add(reader.className)) return
                     if (patterns != null && !patterns.any { it.matcher(reader.className).matches() }) return
-                    w.write("C\t${reader.className}\t${reader.access}\t${reader.interfaces.join(',')}\n")
+                    ApiClassSince xmlClass = apiSince.get(reader.className)
+                    int[] classSince = [xmlClass != null ? xmlClass.since : 1] as int[]
+                    def methodLines = new ArrayList<String>()
+                    def methodSince = new TreeMap<String, Integer>()
+                    def fieldSince = new TreeMap<String, Integer>()
                     reader.accept(new ClassVisitor(Opcodes.ASM9) {
-                        @Override MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
-                            boolean isPrivate = (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC)) != 0
-                            if (!isPrivate && ((access & interesting) != 0 || (access & Opcodes.ACC_PUBLIC) == 0)) {
-                                w.write("M\t${name}${desc}\t${access}\n")
+                        @Override AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                            if (GenerateNsMetadata.isRequiresApi(desc)) {
+                                return GenerateNsMetadata.requiresApiVisitor({ int v -> classSince[0] = Math.max(classSince[0], v) } as java.util.function.IntConsumer)
                             }
                             return null
                         }
+                        @Override FieldVisitor visitField(int access, String name, String desc, String sig, Object value) {
+                            boolean isPrivate = (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC)) != 0
+                            if (isPrivate) return null
+                            int xmlS = xmlClass != null ? (xmlClass.fields.get(name) ?: 1) : 1
+                            if (xmlS > 1) fieldSince.put(name, xmlS)
+                            return new FieldVisitor(Opcodes.ASM9) {
+                                @Override AnnotationVisitor visitAnnotation(String adesc, boolean visible) {
+                                    if (GenerateNsMetadata.isRequiresApi(adesc)) {
+                                        return GenerateNsMetadata.requiresApiVisitor({ int v ->
+                                            int prev = fieldSince.get(name) ?: 1
+                                            fieldSince.put(name, Math.max(prev, v))
+                                        } as java.util.function.IntConsumer)
+                                    }
+                                    return null
+                                }
+                            }
+                        }
+                        @Override MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                            boolean isPrivate = (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC)) != 0
+                            if (isPrivate) return null
+                            def key = "${name}${desc}".toString()
+                            if ((access & interesting) != 0 || (access & Opcodes.ACC_PUBLIC) == 0) {
+                                methodLines.add("M\t${key}\t${access}\n")
+                            }
+                            int xmlS = xmlClass != null ? (xmlClass.methods.get(key) ?: 1) : 1
+                            if (xmlS > 1) methodSince.put(key, xmlS)
+                            return new MethodVisitor(Opcodes.ASM9) {
+                                @Override AnnotationVisitor visitAnnotation(String adesc, boolean visible) {
+                                    if (GenerateNsMetadata.isRequiresApi(adesc)) {
+                                        return GenerateNsMetadata.requiresApiVisitor({ int v ->
+                                            int prev = methodSince.get(key) ?: 1
+                                            methodSince.put(key, Math.max(prev, v))
+                                        } as java.util.function.IntConsumer)
+                                    }
+                                    return null
+                                }
+                            }
+                        }
                     }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+                    w.write("C\t${reader.className}\t${reader.access}\t${reader.interfaces.join(',')}\n")
+                    if (classSince[0] > 1) w.write("S\t${classSince[0]}\n")
+                    for (String line : methodLines) w.write(line)
+                    for (Map.Entry<String, Integer> e : methodSince.entrySet()) {
+                        w.write("MS\t${e.key}\t${e.value}\n")
+                    }
+                    for (Map.Entry<String, Integer> e : fieldSince.entrySet()) {
+                        w.write("FS\t${e.key}\t${e.value}\n")
+                    }
                 }
             }
         }
@@ -116,6 +268,7 @@ def classJars = { config ->
     }.files
 }
 def androidJar = files(android.sdkDirectory.toPath().resolve("platforms/android-${android.compileSdk}/android.jar"))
+def apiVersionsFile = android.sdkDirectory.toPath().resolve("platforms/android-${android.compileSdk}/data/api-versions.xml").toFile()
 
 afterEvaluate {
     tasks.register('generateNsMetadata', GenerateNsMetadata) {
@@ -123,6 +276,7 @@ afterEvaluate {
         description = "Describes android.jar and all dependencies with NativeScript's metadata generator."
         generator.from(localGenerator.present ? files(localGenerator.get()) : extractGenerator.flatMap { it.jar })
         libraries.from(androidJar, classJars(configurations.debugRuntimeClasspath))
+        if (apiVersionsFile.exists()) apiVersions.set(apiVersionsFile)
         outputDir = layout.buildDirectory.dir('ns-metadata')
     }
 
@@ -131,6 +285,7 @@ afterEvaluate {
         description = 'Regenerates packages/ns-android-metadata/tests/fixture from a whitelisted subset.'
         generator.from(localGenerator.present ? files(localGenerator.get()) : extractGenerator.flatMap { it.jar })
         libraries.from(androidJar, classJars(configurations.debugRuntimeClasspath))
+        if (apiVersionsFile.exists()) apiVersions.set(apiVersionsFile)
         whitelist = rootProject.file('../packages/ns-android-metadata/tests/fixture-whitelist.mdg')
         outputDir = rootProject.file('../packages/ns-android-metadata/tests/fixture')
     }

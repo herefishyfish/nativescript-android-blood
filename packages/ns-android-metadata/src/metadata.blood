@@ -821,6 +821,27 @@ pub fn Metadata.class_access(m: Metadata, id: u32) -> Option<u32> {
     }
 }
 
+pub fn Metadata.class_since(m: Metadata, id: u32) -> u32 {
+    match m.facts {
+        .Some(facts) => facts.class_since(m.class_jni_name(id)),
+        .None => 1u32,
+    }
+}
+
+pub fn Metadata.method_since(m: Metadata, class_id: u32, method_and_sig: str) -> u32 {
+    match m.facts {
+        .Some(facts) => facts.method_since(m.class_jni_name(class_id), method_and_sig),
+        .None => 1u32,
+    }
+}
+
+pub fn Metadata.field_since(m: Metadata, class_id: u32, field_name: str) -> u32 {
+    match m.facts {
+        .Some(facts) => facts.field_since(m.class_jni_name(class_id), field_name),
+        .None => 1u32,
+    }
+}
+
 pub fn Metadata.class_instance_methods(m: Metadata, id: u32) -> Vec<MethodInfo> {
     let out: Vec<MethodInfo> = []
     let raw = try_members(m, id) ?? return out
