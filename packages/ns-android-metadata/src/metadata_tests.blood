@@ -1,0 +1,279 @@
+namespace ns.android.metadata
+
+fn fixture_dir() -> str needs { std.sys.Fs } {
+    if (std.sys.Fs.exists("packages/ns-android-metadata/tests/fixture/treeNodeStream.dat") ?? false) {
+        "packages/ns-android-metadata/tests/fixture"
+    } else {
+        "tests/fixture"
+    }
+}
+
+fn load_fixture() -> Metadata needs { std.sys.Fs } fails { MetadataError } {
+    Metadata.load_dir(fixture_dir())?
+}
+
+fn load_fixture_raw() -> (Vec<u8>, Vec<u8>, Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = fixture_dir()
+    let nodes = std.sys.Fs.read(std.path.join(dir, "treeNodeStream.dat"))?
+    let strings = std.sys.Fs.read(std.path.join(dir, "treeStringsStream.dat"))?
+    let values = std.sys.Fs.read(std.path.join(dir, "treeValueStream.dat"))?
+    (nodes, strings, values)
+}
+
+test "activity" {
+    provide { std.sys.SystemFs } {
+        let raw = load_fixture_raw()?
+    let metadata = Metadata.parse(move raw.0, move raw.1, move raw.2)?
+    let activity = metadata.find_class("android.app.Activity") ?? { assert false; 0u32 }
+    assert metadata.class_jni_name(activity) == "android/app/Activity"
+    assert !metadata.class_is_interface(activity)
+
+    let supers: Vec<str> = [metadata.class_java_name(s) for s in metadata.class_superclasses(activity)]
+    assert supers.len() == 4
+    assert supers[0] == "android.view.ContextThemeWrapper"
+    assert supers[1] == "android.content.ContextWrapper"
+    assert supers[2] == "android.content.Context"
+    assert supers[3] == "java.lang.Object"
+
+    let on_create: Vec<str> = [
+        info.jni_signature.clone()
+        for info in metadata.class_methods(activity)
+        if info.name == "onCreate"
+    ]
+    on_create.sort()
+    assert on_create.len() == 2
+    assert on_create[0] == "(Landroid/os/Bundle;)V"
+    assert on_create[1] == "(Landroid/os/Bundle;Landroid/os/PersistableBundle;)V"
+
+    let ctors = metadata.class_constructors(activity)
+    assert ctors.len() > 0
+    assert ctors[0].jni_signature == "()V"
+
+    let found_ok = false
+    for f in metadata.class_static_fields(activity) {
+        if f.name == "RESULT_OK" {
+            assert f.value_type == JType.Primitive(.Int)
+            assert f.is_final
+            found_ok = true
+        }
+    }
+    assert found_ok
+    }
+}
+
+test "text_view" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+    let text_view = metadata.find_class("android/widget/TextView") ?? { assert false; 0u32 }
+    let sup = metadata.class_superclass(text_view) ?? { assert false; 0u32 }
+    assert metadata.class_java_name(sup) == "android.view.View"
+
+    let set_text: Vec<MethodInfo> = []
+    for info in move metadata.class_methods(text_view) {
+        if info.name == "setText" {
+            set_text.push(move info)
+        }
+    }
+    set_text.sort_by_key { info => info.jni_signature.clone() }
+    assert set_text.len() == 5
+    assert set_text[0].jni_signature == "(I)V"
+    assert set_text[1].jni_signature == "(ILandroid/widget/TextView$$BufferType;)V"
+    assert set_text[2].jni_signature == "(Ljava/lang/CharSequence;)V"
+    assert set_text[3].jni_signature == "(Ljava/lang/CharSequence;Landroid/widget/TextView$$BufferType;)V"
+    assert set_text[4].jni_signature == "([CII)V"
+
+    assert !set_text[0].resolved
+    assert !set_text[1].resolved
+    assert !set_text[2].resolved
+    assert !set_text[3].resolved
+    assert set_text[4].resolved
+
+    let acc2 = set_text[2].access ?? 0u32
+    assert (acc2 & ACC_FINAL) != 0
+
+    let set_listener = metadata.class_find_method(
+        text_view,
+        "setOnClickListener",
+        "(Landroid/view/View$$OnClickListener;)V",
+    ) ?? {
+        assert false
+        return
+    }
+    assert metadata.class_java_name(set_listener.declaring_id) == "android.view.View"
+    }
+}
+
+test "on_click_listener" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+    let listener = metadata.find_class("android.view.View$$OnClickListener") ?? { assert false; 0u32 }
+    assert metadata.class_is_interface(listener)
+    assert metadata.class_simple_name(listener) == "OnClickListener"
+    let outer = metadata.class_outer(listener) ?? { assert false; 0u32 }
+    assert metadata.class_java_name(outer) == "android.view.View"
+    let methods = metadata.class_methods(listener)
+    assert methods.len() == 1
+    assert methods[0].name == "onClick"
+    assert methods[0].jni_signature == "(Landroid/view/View;)V"
+    let acc = methods[0].access ?? 0u32
+    assert (acc & ACC_ABSTRACT) != 0
+    }
+}
+
+test "class_from_a_maven_aar" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+    let snackbar = metadata.find_class("com.google.android.material.snackbar.Snackbar") ?? { assert false; 0u32 }
+    let make: Vec<str> = [
+        info.jni_signature.clone()
+        for info in metadata.class_static_methods(snackbar)
+        if info.name == "make"
+    ]
+    make.sort()
+    let returned = ")Lcom/google/android/material/snackbar/Snackbar;"
+    assert make.len() == 3
+    assert make[0] == "(Landroid/content/Context;Landroid/view/View;Ljava/lang/CharSequence;I$returned"
+    assert make[1] == "(Landroid/view/View;II$returned"
+    assert make[2] == "(Landroid/view/View;Ljava/lang/CharSequence;I$returned"
+    let sup = metadata.class_superclass(snackbar) ?? { assert false; 0u32 }
+    assert metadata.class_simple_name(sup) == "BaseTransientBottomBar"
+    }
+}
+
+test "interfaces_come_from_the_sidecar" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+    let view_group = metadata.find_class("android.view.ViewGroup") ?? { assert false; 0u32 }
+    let ifaces = metadata.class_interfaces(view_group) ?? { assert false; [] }
+    assert ifaces.len() == 2
+    assert metadata.class_java_name(ifaces[0]) == "android.view.ViewParent"
+    assert metadata.class_java_name(ifaces[1]) == "android.view.ViewManager"
+
+    let raw = load_fixture_raw()?
+    let without = Metadata.parse(move raw.0, move raw.1, move raw.2)?
+    let vg2 = without.find_class("android.view.ViewGroup") ?? { assert false; 0u32 }
+    assert without.class_interfaces(vg2).is_none()
+    }
+}
+
+test "packages" {
+    provide { std.sys.SystemFs } {
+        let raw = load_fixture_raw()?
+    let metadata = Metadata.parse(move raw.0, move raw.1, move raw.2)?
+    let widget = metadata.find_package("android.widget") ?? { assert false; 0u32 }
+    assert metadata.package_name(widget) == "android.widget"
+
+    let has_button = false
+    for cid in metadata.package_classes(widget) {
+        if metadata.class_simple_name(cid) == "Button" {
+            has_button = true
+        }
+    }
+    assert has_button
+
+    let android_pkg = metadata.find_package("android") ?? { assert false; 0u32 }
+    let has_view = false
+    for pid in metadata.package_subpackages(android_pkg) {
+        if metadata.package_name(pid) == "android.view" {
+            has_view = true
+        }
+    }
+    assert has_view
+
+    assert metadata.find_class("android.widget").is_none()
+    assert metadata.find_package("android.widget.Button").is_none()
+    assert metadata.find_class("android.widget.Nope").is_none()
+    assert metadata.find_class("").is_none()
+    }
+}
+
+test "every_member_decodes" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+    let methods = 0u64
+    for cid in metadata.all_class_ids() {
+        let _ = metadata.class_supertypes(cid)
+        for info in metadata.class_instance_methods(cid) {
+            assert !info.name.is_empty()
+            assert info.jni_signature.starts_with("(")
+            methods = methods + 1
+        }
+        for info in metadata.class_static_methods(cid) {
+            assert !info.name.is_empty()
+            assert info.jni_signature.starts_with("(")
+            methods = methods + 1
+        }
+        for f in metadata.class_instance_fields(cid) {
+            assert !f.value_type.descriptor().is_empty()
+        }
+        for f in metadata.class_static_fields(cid) {
+            assert !f.value_type.descriptor().is_empty()
+        }
+    }
+    assert methods > 5000
+    }
+}
+
+test "bad_input_is_an_error_not_a_panic" {
+    provide { std.sys.SystemFs } {
+        let raw = load_fixture_raw()?
+    let nodes = raw.0
+    let strings = raw.1
+    let values = raw.2
+
+    let empty_values: Vec<u8> = []
+    let r_empty = try Metadata.parse(nodes.clone(), strings.clone(), move empty_values)
+    match r_empty {
+        .Err(.UnsupportedFormat { .. }) => {},
+        _ => assert false,
+    }
+
+    let other = values.clone()
+    other[3] = 2u8
+    let r_ver = try Metadata.parse(nodes.clone(), strings.clone(), move other)
+    match r_ver {
+        .Err(.UnsupportedFormat { .. }) => {},
+        _ => assert false,
+    }
+
+    let short_nodes = nodes.slice(0, nodes.len() - 1)
+    let r_nodes = try Metadata.parse(move short_nodes, strings.clone(), values.clone())
+    assert r_nodes.is_err()
+
+    let short_strings = strings.slice(0, strings.len() / 2)
+    let r_strings = try Metadata.parse(nodes.clone(), move short_strings, values.clone())
+    assert r_strings.is_err()
+
+    let short_values = values.slice(0, values.len() / 2)
+    let r_values = try Metadata.parse(nodes.clone(), strings.clone(), move short_values)
+    assert r_values.is_err()
+
+    let at = 0u64
+    while at < nodes.len() {
+        let mut_nodes = nodes.clone()
+        mut_nodes[at] = mut_nodes[at] ^ 90u8
+        let parsed = try Metadata.parse(move mut_nodes, strings.clone(), values.clone())
+        if parsed is .Ok(md) {
+            for cid in md.all_class_ids() {
+                let _ = md.class_jni_name(cid)
+                let _ = md.class_methods(cid)
+            }
+        }
+        at = at + 211
+    }
+
+    at = 0u64
+    while at < values.len() {
+        let mut_values = values.clone()
+        mut_values[at] = mut_values[at] ^ 90u8
+        let parsed = try Metadata.parse(nodes.clone(), strings.clone(), move mut_values)
+        if parsed is .Ok(md) {
+            for cid in md.all_class_ids() {
+                let _ = md.class_supertypes(cid)
+                let _ = md.class_methods(cid)
+            }
+        }
+        at = at + 2003
+    }
+    }
+}

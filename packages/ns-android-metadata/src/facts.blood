@@ -1,0 +1,111 @@
+namespace ns.android.metadata
+
+pub const ACC_PUBLIC: u32 = 0x1
+pub const ACC_PROTECTED: u32 = 0x4
+pub const ACC_STATIC: u32 = 0x8
+pub const ACC_FINAL: u32 = 0x10
+pub const ACC_ABSTRACT: u32 = 0x400
+
+pub struct ClassFactEntry {
+    pub access: u32,
+    pub interfaces: Vec<str>,
+    pub methods: Map<str, u32>,
+}
+
+pub struct ClassFacts {
+    pub classes: Map<str, ClassFactEntry>,
+}
+
+fn parse_u32_flag(s: view str) -> u32 fails { MetadataError } {
+    let v = try {
+        std.num.parse_u64(s.to_owned())?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+        }
+    }
+    if v > 4294967295u64 {
+        fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+    }
+    v.to_u32()
+}
+
+fn split_non_empty_csv(s: view str) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.is_empty() {
+        return out
+    }
+    let bytes = std.bytes.of_str(s.to_owned())
+    let n = bytes.len()
+    let at = 0u64
+    while at < n {
+        let next = std.bytes.find_byte(bytes, at, n, 44u8)
+        if next > at {
+            let part = s[at..next]
+            out.push(part.clone())
+        }
+        at = if next < n { next + 1 } else { n }
+    }
+    out
+}
+
+pub fn ClassFacts.parse(text: str) -> ClassFacts fails { MetadataError } {
+    let classes: Map<str, ClassFactEntry> = Map.new()
+    let cur_name = ""
+    let cur_entry: Option<ClassFactEntry> = .None
+    let n = text.len()
+    let at = 0u64
+    while at < n {
+        let start = at
+        let end = std.bytes.next_line(text, mut at)
+        let line: view str = text[start..end]
+        let fields = std.text.split_views(line.to_owned(), "\t")
+        if fields.len() == 4 && fields[0] == "C" {
+            let access = parse_u32_flag(fields[2])?
+            if std.mem.take(mut cur_entry) is .Some(prev) {
+                classes.insert(cur_name, move prev)
+            }
+            cur_name = fields[1].to_owned()
+            cur_entry = .Some(ClassFactEntry {
+                access,
+                interfaces: split_non_empty_csv(fields[3]),
+                methods: Map.new(),
+            })
+        } else if fields.len() == 3 && fields[0] == "M" {
+            let access = parse_u32_flag(fields[2])?
+            if std.mem.take(mut cur_entry) is .Some(entry) {
+                entry.methods.insert(fields[1].to_owned(), access)
+                cur_entry = .Some(move entry)
+            } else {
+                fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+            }
+        } else {
+            fail MetadataError.Malformed { message: "bad line in nsClassFacts.tsv" }
+        }
+    }
+    if cur_entry is .Some(last) {
+        classes.insert(cur_name, move last)
+    }
+    ClassFacts { classes }
+}
+
+pub fn ClassFacts.interfaces(f: ClassFacts, class_jni: str) -> Option<Vec<str>> {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => .Some(entry.interfaces.clone()),
+        .None => .None,
+    }
+}
+
+pub fn ClassFacts.class_access(f: ClassFacts, class_jni: str) -> Option<u32> {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => .Some(entry.access),
+        .None => .None,
+    }
+}
+
+pub fn ClassFacts.method_access(f: ClassFacts, class_jni: str, method_and_sig: str) -> Option<u32> {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => .Some(entry.methods.get_cloned_str(method_and_sig) ?? ACC_PUBLIC),
+        .None => .None,
+    }
+}

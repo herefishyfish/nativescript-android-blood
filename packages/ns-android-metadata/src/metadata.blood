@@ -1,0 +1,910 @@
+namespace ns.android.metadata
+
+const NSM_V3_FORMAT: u32 = 0x034d534e // "NSM\x03" little-endian
+const VALUE_HEADER_SIZE: u64 = 12
+const ARRAY_OFFSET: u32 = 2147483647
+const NO_PARENT: u32 = 4294967295
+
+const NODE_CLASS: u8 = 1
+const NODE_INTERFACE: u8 = 2
+const NODE_STATIC: u8 = 4
+const NODE_PRIMITIVE: u8 = 16
+
+const SEC_EXTENSION_FUNCTIONS: u8 = 1
+const SEC_INSTANCE_METHODS: u8 = 2
+const SEC_INSTANCE_FIELDS: u8 = 4
+const SEC_PROPERTIES: u8 = 8
+const SEC_STATIC_METHODS: u8 = 16
+const SEC_STATIC_FIELDS: u8 = 32
+
+fn is_class_type(kind: u8) -> bool {
+    (kind & NODE_PRIMITIVE) == 0 && (kind & (NODE_CLASS | NODE_INTERFACE)) != 0
+}
+
+fn read_uint(data: [u8], at: u64, width: u64) -> u32 fails { MetadataError } {
+    let n = data.len()
+    if at > n || width > n - at {
+        fail MetadataError.Malformed { message: "read past the end of a stream" }
+    }
+    let val = 0u32
+    let i = width
+    while i > 0 {
+        i = i - 1
+        val = (val << 8) | data[at + i].to_u32()
+    }
+    val
+}
+
+fn is_valid_utf16_utf8_prefix(bytes: [u8], start: u64, units: u64) -> u64 fails { MetadataError } {
+    let n = bytes.len()
+    let pos = start
+    let seen = 0u64
+    while seen < units {
+        if pos >= n {
+            fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+        }
+        let b0 = bytes[pos]
+        if b0 < 128u8 {
+            pos = pos + 1
+            seen = seen + 1
+        } else if b0 >= 194u8 && b0 <= 223u8 {
+            if pos + 1 >= n {
+                fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+            }
+            let b1 = bytes[pos + 1]
+            if b1 < 128u8 || b1 > 191u8 {
+                fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+            }
+            pos = pos + 2
+            seen = seen + 1
+        } else if b0 >= 224u8 && b0 <= 239u8 {
+            if pos + 2 >= n {
+                fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+            }
+            let b1 = bytes[pos + 1]
+            let b2 = bytes[pos + 2]
+            let b1_ok = if b0 == 224u8 {
+                b1 >= 160u8 && b1 <= 191u8
+            } else if b0 == 237u8 {
+                b1 >= 128u8 && b1 <= 159u8
+            } else {
+                b1 >= 128u8 && b1 <= 191u8
+            }
+            if !b1_ok || b2 < 128u8 || b2 > 191u8 {
+                fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+            }
+            pos = pos + 3
+            seen = seen + 1
+        } else if b0 >= 240u8 && b0 <= 244u8 {
+            if pos + 3 >= n {
+                fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+            }
+            let b1 = bytes[pos + 1]
+            let b2 = bytes[pos + 2]
+            let b3 = bytes[pos + 3]
+            let b1_ok = if b0 == 240u8 {
+                b1 >= 144u8 && b1 <= 191u8
+            } else if b0 == 244u8 {
+                b1 >= 128u8 && b1 <= 143u8
+            } else {
+                b1 >= 128u8 && b1 <= 191u8
+            }
+            if !b1_ok || b2 < 128u8 || b2 > 191u8 || b3 < 128u8 || b3 > 191u8 {
+                fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+            }
+            pos = pos + 4
+            seen = seen + 2
+        } else {
+            fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+        }
+    }
+    if seen != units {
+        fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+    }
+    pos
+}
+
+pub struct Metadata {
+    pub nodes: Vec<u8>,
+    pub strings: Vec<u8>,
+    pub values: Vec<u8>,
+    pub sig_start: u64,
+    pub sig_len: u64,
+    pub id_bytes: u64,
+    pub name_bytes: u64,
+    pub sig_bytes: u64,
+    pub parents: Vec<u32>,
+    pub facts: Option<ClassFacts>,
+}
+
+@derive(Copy)
+struct RawMethod {
+    name_offset: u32,
+    reference: u32,
+    has_declaring: bool,
+    declaring: u32,
+}
+
+@derive(Copy)
+struct RawField {
+    name_offset: u32,
+    value_type: u32,
+    has_declaring: bool,
+    declaring: u32,
+    is_final: bool,
+}
+
+struct RawMembers {
+    base: u32,
+    instance_methods: Vec<RawMethod>,
+    instance_fields: Vec<RawField>,
+    static_methods: Vec<RawMethod>,
+    static_fields: Vec<RawField>,
+}
+
+fn record_size(m: Metadata) -> u64 {
+    2 * m.id_bytes + m.name_bytes + 4
+}
+
+fn record_at(m: Metadata, id: u32) -> u64 {
+    id.to_u64() * record_size(m)
+}
+
+fn node_count(m: Metadata) -> u64 {
+    m.parents.len()
+}
+
+fn check_id(m: Metadata, id: u32) fails { MetadataError } {
+    if id.to_u64() >= node_count(m) {
+        fail MetadataError.Malformed { message: "node id out of range" }
+    }
+}
+
+fn try_links(m: Metadata, id: u32) -> (u32, u32) fails { MetadataError } {
+    let at = record_at(m, id)
+    let first = read_uint(m.nodes, at, m.id_bytes)?
+    let next = read_uint(m.nodes, at + m.id_bytes, m.id_bytes)?
+    (first, next)
+}
+
+fn value_offset(m: Metadata, id: u32) -> u32 {
+    let at = record_at(m, id) + 2 * m.id_bytes + m.name_bytes
+    read_uint(m.nodes, at, 4) ?? 0
+}
+
+fn try_string(m: Metadata, offset: u32) -> str fails { MetadataError } {
+    let off = offset.to_u64()
+    let units = read_uint(m.strings, off, 2)?.to_u64()
+    let start = off + 2
+    let end = is_valid_utf16_utf8_prefix(m.strings, start, units)?
+    try {
+        std.text.from_utf8_slice(m.strings.view_of()[start..end])?
+    } catch {
+        std.Malformed { .. } => {
+            fail MetadataError.Malformed { message: "string is truncated or not UTF-8" }
+        }
+    }
+}
+
+fn node_name(m: Metadata, id: u32) -> str {
+    let at = record_at(m, id) + 2 * m.id_bytes
+    let off = read_uint(m.nodes, at, m.name_bytes) ?? 0
+    try_string(m, off) ?? ""
+}
+
+fn parent_of(m: Metadata, id: u32) -> Option<u32> {
+    let p = m.parents[id.to_u64()]
+    if p == NO_PARENT { .None } else { .Some(p) }
+}
+
+fn children_of(m: Metadata, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let links = try_links(m, id) ?? (id, id)
+    let first = links.0
+    if first == id {
+        return out
+    }
+    let child = first
+    while true {
+        out.push(child)
+        let clinks = try_links(m, child) ?? (child, child)
+        if clinks.1 == child {
+            break
+        }
+        child = clinks.1
+    }
+    out
+}
+
+fn type_byte(m: Metadata, id: u32) -> u8 {
+    let off = value_offset(m, id)
+    if off == 0 || off >= ARRAY_OFFSET {
+        0u8
+    } else {
+        m.values[off.to_u64()]
+    }
+}
+
+fn is_class(m: Metadata, id: u32) -> bool {
+    is_class_type(type_byte(m, id))
+}
+
+fn is_package(m: Metadata, id: u32) -> bool {
+    value_offset(m, id) == 0
+}
+
+fn sig_read_uint(m: Metadata, rel: u64, width: u64) -> u32 fails { MetadataError } {
+    if rel > m.sig_len || width > m.sig_len - rel {
+        fail MetadataError.Malformed { message: "read past the end of a stream" }
+    }
+    read_uint(m.values, m.sig_start + rel, width)?
+}
+
+fn try_signature_ids(m: Metadata, offset: u32) -> Vec<u32> fails { MetadataError } {
+    let rel = offset.to_u64()
+    let count = sig_read_uint(m, rel, 1)?.to_u64() + 1
+    let ids: Vec<u32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let id = sig_read_uint(m, rel + 1 + i * m.id_bytes, m.id_bytes)?
+        check_id(m, id)?
+        ids.push(id)
+    }
+    ids
+}
+
+fn cursor_uint(m: Metadata, mut at: u64, width: u64) -> u32 fails { MetadataError } {
+    let v = read_uint(m.values, at, width)?
+    at = at + width
+    v
+}
+
+fn cursor_id(m: Metadata, mut at: u64) -> u32 fails { MetadataError } {
+    let id = cursor_uint(m, mut at, m.id_bytes)?
+    check_id(m, id)?
+    id
+}
+
+fn cursor_name(m: Metadata, mut at: u64) -> u32 fails { MetadataError } {
+    let off = cursor_uint(m, mut at, m.name_bytes)?
+    let _ = try_string(m, off)?
+    off
+}
+
+fn cursor_method(m: Metadata, mut at: u64, has_declaring: bool) -> RawMethod fails { MetadataError } {
+    let name_offset = cursor_name(m, mut at)?
+    let reference = cursor_uint(m, mut at, m.sig_bytes)?
+    let _ = try_signature_ids(m, reference >> 1)?
+    let declaring = if has_declaring { cursor_id(m, mut at)? } else { 0u32 }
+    RawMethod { name_offset, reference, has_declaring, declaring }
+}
+
+fn cursor_field(m: Metadata, mut at: u64) -> RawField fails { MetadataError } {
+    let name_offset = cursor_name(m, mut at)?
+    let value_type = cursor_id(m, mut at)?
+    let flags = cursor_uint(m, mut at, 1)?
+    let has_declaring = (flags & 2) != 0
+    let declaring = if has_declaring { cursor_id(m, mut at)? } else { 0u32 }
+    RawField { name_offset, value_type, has_declaring, declaring, is_final: (flags & 1) != 0 }
+}
+
+fn skip_property(m: Metadata, mut at: u64) fails { MetadataError } {
+    let _ = cursor_name(m, mut at)?
+    let flags = cursor_uint(m, mut at, 1)?
+    if (flags & 1) != 0 {
+        let _ = cursor_method(m, mut at, false)?
+    }
+    if (flags & 2) != 0 {
+        let _ = cursor_method(m, mut at, false)?
+    }
+}
+
+fn try_members(m: Metadata, id: u32) -> RawMembers fails { MetadataError } {
+    let at = value_offset(m, id).to_u64()
+    let _ = cursor_uint(m, mut at, 1)?
+    let base = cursor_id(m, mut at)?
+    let sections = cursor_uint(m, mut at, 1)?.to_u8()
+
+    if (sections & SEC_EXTENSION_FUNCTIONS) != 0 {
+        let count = cursor_uint(m, mut at, 2)?
+        for _ in 0..count {
+            let _ = cursor_method(m, mut at, true)?
+        }
+    }
+
+    let instance_methods: Vec<RawMethod> = []
+    if (sections & SEC_INSTANCE_METHODS) != 0 {
+        let count = cursor_uint(m, mut at, 2)?
+        for _ in 0..count {
+            instance_methods.push(cursor_method(m, mut at, false)?)
+        }
+    }
+
+    let instance_fields: Vec<RawField> = []
+    if (sections & SEC_INSTANCE_FIELDS) != 0 {
+        let count = cursor_uint(m, mut at, 2)?
+        for _ in 0..count {
+            instance_fields.push(cursor_field(m, mut at)?)
+        }
+    }
+
+    if (sections & SEC_PROPERTIES) != 0 {
+        let count = cursor_uint(m, mut at, 2)?
+        for _ in 0..count {
+            skip_property(m, mut at)?
+        }
+    }
+
+    let static_methods: Vec<RawMethod> = []
+    if (sections & SEC_STATIC_METHODS) != 0 {
+        let count = cursor_uint(m, mut at, 2)?
+        for _ in 0..count {
+            static_methods.push(cursor_method(m, mut at, true)?)
+        }
+    }
+
+    let static_fields: Vec<RawField> = []
+    if (sections & SEC_STATIC_FIELDS) != 0 {
+        let count = cursor_uint(m, mut at, 2)?
+        for _ in 0..count {
+            static_fields.push(cursor_field(m, mut at)?)
+        }
+    }
+
+    RawMembers {
+        base,
+        instance_methods,
+        instance_fields,
+        static_methods,
+        static_fields,
+    }
+}
+
+fn link_parents(mut m: Metadata) fails { MetadataError } {
+    let count = node_count(m).to_u32()
+    for id in 0..count {
+        let links = try_links(m, id)?
+        let first = links.0
+        if first == id {
+            continue
+        }
+        let child = first
+        while true {
+            if child >= count || child <= id || m.parents[child.to_u64()] != NO_PARENT {
+                fail MetadataError.Malformed { message: "inconsistent node links" }
+            }
+            m.parents[child.to_u64()] = id
+            let clinks = try_links(m, child)?
+            if clinks.1 == child {
+                break
+            }
+            child = clinks.1
+        }
+    }
+}
+
+fn validate_metadata(m: Metadata) fails { MetadataError } {
+    let count = node_count(m)
+    let bases: Vec<u32> = Vec.with_capacity(count)
+    for _ in 0..count {
+        bases.push(0u32)
+    }
+
+    for id in 0..count.to_u32() {
+        let name_at = record_at(m, id) + 2 * m.id_bytes
+        let name_off = read_uint(m.nodes, name_at, m.name_bytes)?
+        let _ = try_string(m, name_off)?
+
+        let voff = value_offset(m, id)
+        if voff == 0 || voff == ARRAY_OFFSET {
+            continue
+        } else if voff < ARRAY_OFFSET {
+            if voff.to_u64() >= m.values.len() {
+                fail MetadataError.Malformed { message: "value offset out of range" }
+            }
+            let kind = m.values[voff.to_u64()]
+            if is_class_type(kind) {
+                bases[id.to_u64()] = try_members(m, id)?.base
+            } else if (kind & NODE_PRIMITIVE) == 0 || Primitive.from_code(kind & 15u8).is_none() {
+                fail MetadataError.Malformed { message: "unknown node type" }
+            }
+        } else {
+            check_id(m, voff - ARRAY_OFFSET)?
+        }
+    }
+
+    for id in 0..count {
+        let base = bases[id]
+        if base != 0 && !(value_offset(m, base) < ARRAY_OFFSET && is_class(m, base)) {
+            fail MetadataError.Malformed { message: "a superclass is not a class" }
+        }
+        let depth = 0u64
+        while base != 0 {
+            if depth > 1000 {
+                fail MetadataError.Malformed { message: "endless chain of superclasses" }
+            }
+            base = bases[base.to_u64()]
+            depth = depth + 1
+        }
+    }
+}
+
+pub fn Metadata.parse(move nodes: Vec<u8>, move strings: Vec<u8>, move values: Vec<u8>) -> Metadata fails { MetadataError } {
+    if values.len() < VALUE_HEADER_SIZE {
+        fail MetadataError.UnsupportedFormat { found: 0 }
+    }
+    let found = read_uint(values, 0, 4)?
+    if found != NSM_V3_FORMAT {
+        fail MetadataError.UnsupportedFormat { found }
+    }
+    let id_bytes = values[4].to_u64()
+    let name_bytes = values[5].to_u64()
+    let sig_bytes = values[6].to_u64()
+    if id_bytes < 1 || id_bytes > 4 || name_bytes < 1 || name_bytes > 4 || sig_bytes < 1 || sig_bytes > 4 {
+        fail MetadataError.Malformed { message: "invalid field width" }
+    }
+    let sig_len = read_uint(values, 8, 4)?.to_u64()
+    if sig_len > values.len() - VALUE_HEADER_SIZE {
+        fail MetadataError.Malformed { message: "signature region exceeds the value stream" }
+    }
+
+    let rec = 2 * id_bytes + name_bytes + 4
+    if nodes.is_empty() || nodes.len() % rec != 0 {
+        fail MetadataError.Malformed { message: "node stream is not a whole number of records" }
+    }
+
+    let count = nodes.len() / rec
+    let parents: Vec<u32> = Vec.with_capacity(count)
+    for _ in 0..count {
+        parents.push(NO_PARENT)
+    }
+
+    let m = Metadata {
+        nodes,
+        strings,
+        values,
+        sig_start: VALUE_HEADER_SIZE,
+        sig_len,
+        id_bytes,
+        name_bytes,
+        sig_bytes,
+        parents,
+        facts: .None,
+    }
+    link_parents(mut m)?
+    validate_metadata(m)?
+    m
+}
+
+pub fn Metadata.with_facts(move m: Metadata, move facts: ClassFacts) -> Metadata {
+    Metadata { facts: .Some(move facts), ..m }
+}
+
+fn read_file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { MetadataError } {
+    try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail MetadataError.Io { path: path.clone(), message: "cannot read file" }
+        }
+    }
+}
+
+pub fn Metadata.load_dir(dir: str) -> Metadata needs { std.sys.Fs } fails { MetadataError } {
+    let nodes = read_file_bytes(std.path.join(dir, "treeNodeStream.dat"))?
+    let strings = read_file_bytes(std.path.join(dir, "treeStringsStream.dat"))?
+    let values = read_file_bytes(std.path.join(dir, "treeValueStream.dat"))?
+    let facts_path = std.path.join(dir, "nsClassFacts.tsv")
+    let facts_exists = try {
+        std.sys.Fs.exists(facts_path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail MetadataError.Io { path: facts_path.clone(), message: "cannot stat file" }
+        }
+    }
+    let m = Metadata.parse(move nodes, move strings, move values)?
+    if facts_exists {
+        let text = try {
+            std.sys.Fs.read_text(facts_path)?
+        } catch {
+            std.sys.IoError { .. } => {
+                fail MetadataError.Io { path: facts_path.clone(), message: "cannot read file" }
+            }
+            std.Malformed { .. } => {
+                fail MetadataError.Malformed { message: "nsClassFacts.tsv is not valid UTF-8" }
+            }
+        }
+        let facts = ClassFacts.parse(text)?
+        Metadata.with_facts(move m, move facts)
+    } else {
+        m
+    }
+}
+
+fn qualified_name(m: Metadata, id: u32) -> str {
+    let cur = id
+    let name = node_name(m, cur)
+    while true {
+        match parent_of(m, cur) {
+            .Some(parent) if parent != 0 => {
+                let sep = if is_class(m, parent) { "$$" } else { "/" }
+                let next = node_name(m, parent)
+                next.push(sep)
+                next.push(name)
+                name = next
+                cur = parent
+            }
+            _ => break,
+        }
+    }
+    name
+}
+
+fn type_of_node(m: Metadata, id: u32) -> JType {
+    let kind = type_byte(m, id)
+    if (kind & NODE_PRIMITIVE) != 0 {
+        match Primitive.from_code(kind & 15u8) {
+            .Some(p) => .Primitive(p),
+            .None => .Unknown,
+        }
+    } else if is_class(m, id) {
+        .Class {
+            node_id: id,
+            jni_name: qualified_name(m, id),
+            simple_name: node_name(m, id),
+        }
+    } else {
+        .Unknown
+    }
+}
+
+fn read_type(m: Metadata, id: u32) -> Option<JType> {
+    if id == 0 {
+        return .None
+    }
+    let off = value_offset(m, id)
+    let elem = if off > ARRAY_OFFSET {
+        type_of_node(m, off - ARRAY_OFFSET)
+    } else {
+        type_of_node(m, id)
+    }
+    let dims = 0u32
+    let parent = parent_of(m, id)
+    while true {
+        match parent {
+            .Some(p) if value_offset(m, p) == ARRAY_OFFSET => {
+                dims = dims + 1
+                parent = parent_of(m, p)
+            }
+            _ => break,
+        }
+    }
+    if dims == 0 {
+        .Some(move elem)
+    } else {
+        .Some(.Array { dims, elem: Box.new(move elem) })
+    }
+}
+
+fn decode_signature(m: Metadata, sig_offset: u32) -> Signature {
+    let ids = try_signature_ids(m, sig_offset) ?? []
+    if ids.is_empty() {
+        return Signature { params: [], ret: .None }
+    }
+    let ret = read_type(m, ids[0])
+    let params: Vec<JType> = Vec.with_capacity(ids.len() - 1)
+    for i in 1..ids.len() {
+        params.push(read_type(m, ids[i]) ?? .Unknown)
+    }
+    Signature { params, ret }
+}
+
+fn build_method(m: Metadata, class_id: u32, class_jni: str, rm: RawMethod) -> MethodInfo {
+    let name = try_string(m, rm.name_offset) ?? ""
+    let sig_offset = rm.reference >> 1
+    let resolved = (rm.reference & 1) != 0
+    let signature = decode_signature(m, sig_offset)
+    let jni_signature = signature.descriptor()
+    let declaring_id = if rm.has_declaring && rm.declaring != 0 {
+        rm.declaring
+    } else {
+        class_id
+    }
+    let access: Option<u32> = match m.facts {
+        .Some(facts) => {
+            let key = name.clone()
+            key.push(jni_signature)
+            facts.method_access(class_jni, key)
+        }
+        .None => .None,
+    }
+    MethodInfo {
+        class_id,
+        declaring_id,
+        is_static: rm.has_declaring,
+        name,
+        sig_offset,
+        resolved,
+        signature,
+        jni_signature,
+        access,
+    }
+}
+
+fn build_field(m: Metadata, class_id: u32, rf: RawField) -> FieldInfo {
+    let name = try_string(m, rf.name_offset) ?? ""
+    let value_type = read_type(m, rf.value_type) ?? .Unknown
+    let declaring_id = if rf.has_declaring { rf.declaring } else { class_id }
+    FieldInfo {
+        name,
+        value_type,
+        declaring_id,
+        is_final: rf.is_final,
+    }
+}
+
+fn find_node(m: Metadata, name: str) -> Option<u32> {
+    if name.is_empty() {
+        return .None
+    }
+    let bytes = std.bytes.of_str(name)
+    let n = bytes.len()
+    let cur = 0u32
+    let at = 0u64
+    while true {
+        let next = at
+        while next < n && bytes[next] != 46u8 && bytes[next] != 47u8 && bytes[next] != 36u8 {
+            next = next + 1
+        }
+        let part: view str = name[at..next]
+        let found: Option<u32> = .None
+        for child in children_of(m, cur) {
+            if node_name(m, child) == part {
+                found = .Some(child)
+                break
+            }
+        }
+        match found {
+            .Some(id) => cur = id,
+            .None => return .None,
+        }
+        if next >= n {
+            break
+        }
+        at = next + 1
+    }
+    .Some(cur)
+}
+
+pub fn Metadata.find_class(m: Metadata, name: str) -> Option<u32> {
+    let id = find_node(m, name)?
+    if is_class(m, id) { .Some(id) } else { .None }
+}
+
+pub fn Metadata.find_package(m: Metadata, name: str) -> Option<u32> {
+    let id = find_node(m, name)?
+    if is_package(m, id) { .Some(id) } else { .None }
+}
+
+pub fn Metadata.all_class_ids(m: Metadata) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for id in 0..node_count(m).to_u32() {
+        if is_class(m, id) {
+            out.push(id)
+        }
+    }
+    out
+}
+
+pub fn Metadata.package_name(m: Metadata, id: u32) -> str {
+    std.text.replace(qualified_name(m, id), "/", ".")
+}
+
+pub fn Metadata.package_classes(m: Metadata, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for child in children_of(m, id) {
+        if is_class(m, child) {
+            out.push(child)
+        }
+    }
+    out
+}
+
+pub fn Metadata.package_subpackages(m: Metadata, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for child in children_of(m, id) {
+        if is_package(m, child) {
+            out.push(child)
+        }
+    }
+    out
+}
+
+pub fn Metadata.class_jni_name(m: Metadata, id: u32) -> str {
+    qualified_name(m, id)
+}
+
+pub fn Metadata.class_java_name(m: Metadata, id: u32) -> str {
+    std.text.replace(qualified_name(m, id), "/", ".")
+}
+
+pub fn Metadata.class_simple_name(m: Metadata, id: u32) -> str {
+    node_name(m, id)
+}
+
+pub fn Metadata.class_outer(m: Metadata, id: u32) -> Option<u32> {
+    let parent = parent_of(m, id)?
+    if is_class(m, parent) { .Some(parent) } else { .None }
+}
+
+pub fn Metadata.class_nested(m: Metadata, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for child in children_of(m, id) {
+        if is_class(m, child) {
+            out.push(child)
+        }
+    }
+    out
+}
+
+pub fn Metadata.class_is_interface(m: Metadata, id: u32) -> bool {
+    (type_byte(m, id) & NODE_INTERFACE) != 0
+}
+
+pub fn Metadata.class_is_static(m: Metadata, id: u32) -> bool {
+    (type_byte(m, id) & NODE_STATIC) != 0
+}
+
+pub fn Metadata.class_superclass(m: Metadata, id: u32) -> Option<u32> {
+    let raw = try_members(m, id) ?? return .None
+    if raw.base != 0 { .Some(raw.base) } else { .None }
+}
+
+pub fn Metadata.class_superclasses(m: Metadata, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let cur = m.class_superclass(id)
+    while true {
+        match cur {
+            .Some(sup) => {
+                out.push(sup)
+                cur = m.class_superclass(sup)
+            }
+            .None => break,
+        }
+    }
+    out
+}
+
+pub fn Metadata.class_interfaces(m: Metadata, id: u32) -> Option<Vec<u32>> {
+    match m.facts {
+        .Some(facts) => {
+            let jni = m.class_jni_name(id)
+            let names = facts.interfaces(jni)?
+            let out: Vec<u32> = []
+            for iface_name in names {
+                if m.find_class(iface_name) is .Some(iface_id) {
+                    out.push(iface_id)
+                }
+            }
+            .Some(move out)
+        }
+        .None => .None,
+    }
+}
+
+pub fn Metadata.class_supertypes(m: Metadata, id: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let queue: Vec<u32> = [id]
+    while !queue.is_empty() {
+        let cur = queue.pop() ?? break
+        if m.class_superclass(cur) is .Some(sup) {
+            if sup != id && !found.contains(sup) {
+                found.push(sup)
+                queue.push(sup)
+            }
+        }
+        if m.class_interfaces(cur) is .Some(ifaces) {
+            for iface in ifaces {
+                if iface != id && !found.contains(iface) {
+                    found.push(iface)
+                    queue.push(iface)
+                }
+            }
+        }
+    }
+    found
+}
+
+pub fn Metadata.class_access(m: Metadata, id: u32) -> Option<u32> {
+    match m.facts {
+        .Some(facts) => facts.class_access(m.class_jni_name(id)),
+        .None => .None,
+    }
+}
+
+pub fn Metadata.class_instance_methods(m: Metadata, id: u32) -> Vec<MethodInfo> {
+    let out: Vec<MethodInfo> = []
+    let raw = try_members(m, id) ?? return out
+    let jni = m.class_jni_name(id)
+    for rm in raw.instance_methods {
+        out.push(build_method(m, id, jni, rm))
+    }
+    out
+}
+
+pub fn Metadata.class_static_methods(m: Metadata, id: u32) -> Vec<MethodInfo> {
+    let out: Vec<MethodInfo> = []
+    let raw = try_members(m, id) ?? return out
+    let jni = m.class_jni_name(id)
+    for rm in raw.static_methods {
+        out.push(build_method(m, id, jni, rm))
+    }
+    out
+}
+
+pub fn Metadata.class_constructors(m: Metadata, id: u32) -> Vec<MethodInfo> {
+    let out: Vec<MethodInfo> = []
+    for info in move m.class_instance_methods(id) {
+        if info.is_constructor() {
+            out.push(move info)
+        }
+    }
+    out
+}
+
+pub fn Metadata.class_methods(m: Metadata, id: u32) -> Vec<MethodInfo> {
+    let out: Vec<MethodInfo> = []
+    let raw = try_members(m, id) ?? return out
+    let jni = m.class_jni_name(id)
+    for rm in raw.instance_methods {
+        let info = build_method(m, id, jni, rm)
+        if !info.is_constructor() {
+            out.push(move info)
+        }
+    }
+    for rm in raw.static_methods {
+        out.push(build_method(m, id, jni, rm))
+    }
+    out
+}
+
+pub fn Metadata.class_instance_fields(m: Metadata, id: u32) -> Vec<FieldInfo> {
+    let out: Vec<FieldInfo> = []
+    let raw = try_members(m, id) ?? return out
+    for rf in raw.instance_fields {
+        out.push(build_field(m, id, rf))
+    }
+    out
+}
+
+pub fn Metadata.class_static_fields(m: Metadata, id: u32) -> Vec<FieldInfo> {
+    let out: Vec<FieldInfo> = []
+    let raw = try_members(m, id) ?? return out
+    for rf in raw.static_fields {
+        out.push(build_field(m, id, rf))
+    }
+    out
+}
+
+pub fn Metadata.class_find_method(m: Metadata, id: u32, name: str, sig: str) -> Option<MethodInfo> {
+    let candidates: Vec<u32> = [id]
+    for sup in m.class_supertypes(id) {
+        candidates.push(sup)
+    }
+    for cid in candidates {
+        let raw = try_members(m, cid) ?? continue
+        let jni = ""
+        for rm in raw.instance_methods {
+            let mname = try_string(m, rm.name_offset) ?? ""
+            if mname == name {
+                if jni.is_empty() {
+                    jni = m.class_jni_name(cid)
+                }
+                let info = build_method(m, cid, jni, rm)
+                if info.jni_signature == sig {
+                    return .Some(move info)
+                }
+            }
+        }
+    }
+    .None
+}

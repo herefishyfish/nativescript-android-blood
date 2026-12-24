@@ -1,0 +1,142 @@
+namespace ns.android.metadata
+
+@derive(Eq, Show)
+pub enum MetadataError {
+    UnsupportedFormat { found: u32 },
+    Malformed { message: str },
+    Io { path: str, message: str },
+}
+
+@derive(Copy, Eq, Show)
+pub enum Primitive {
+    Byte,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+    Boolean,
+    Char,
+}
+
+pub fn Primitive.from_code(code: u8) -> Option<Primitive> {
+    match code {
+        1 => .Some(.Byte),
+        2 => .Some(.Short),
+        3 => .Some(.Int),
+        4 => .Some(.Long),
+        5 => .Some(.Float),
+        6 => .Some(.Double),
+        7 => .Some(.Boolean),
+        8 => .Some(.Char),
+        _ => .None,
+    }
+}
+
+pub fn Primitive.descriptor(p: Primitive) -> str {
+    match p {
+        .Byte => "B",
+        .Short => "S",
+        .Int => "I",
+        .Long => "J",
+        .Float => "F",
+        .Double => "D",
+        .Boolean => "Z",
+        .Char => "C",
+    }
+}
+
+pub fn Primitive.java_name(p: Primitive) -> str {
+    match p {
+        .Byte => "byte",
+        .Short => "short",
+        .Int => "int",
+        .Long => "long",
+        .Float => "float",
+        .Double => "double",
+        .Boolean => "boolean",
+        .Char => "char",
+    }
+}
+
+@derive(Eq, Show)
+pub enum JType {
+    Primitive(Primitive),
+    Class { node_id: u32, jni_name: str, simple_name: str },
+    Array { dims: u32, elem: Box<JType> },
+    Unknown,
+}
+
+pub fn JType.is_unknown(t: JType) -> bool {
+    match t {
+        .Unknown => true,
+        .Array { elem, .. } => JType.is_unknown(elem.view()),
+        .Primitive(_) => false,
+        .Class { .. } => false,
+    }
+}
+
+pub fn JType.descriptor(t: JType) -> str {
+    match t {
+        .Primitive(p) => p.descriptor(),
+        .Class { jni_name, .. } => "L$jni_name;",
+        .Array { dims, elem } => {
+            let out = std.text.with_capacity(dims.to_u64() + 16)
+            for _ in 0..dims {
+                out.push("[")
+            }
+            out.push(JType.descriptor(elem.view()))
+            out
+        }
+        .Unknown => "?",
+    }
+}
+
+@derive(Eq, Show)
+pub struct Signature {
+    pub params: Vec<JType>,
+    pub ret: Option<JType>,
+}
+
+pub fn Signature.params_descriptor(s: Signature) -> str {
+    let out = "("
+    for p in s.params {
+        out.push(p.descriptor())
+    }
+    out.push(")")
+    out
+}
+
+pub fn Signature.descriptor(s: Signature) -> str {
+    let out = s.params_descriptor()
+    match s.ret {
+        .Some(r) => out.push(r.descriptor()),
+        .None => out.push("V"),
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub struct MethodInfo {
+    pub class_id: u32,
+    pub declaring_id: u32,
+    pub is_static: bool,
+    pub name: str,
+    pub sig_offset: u32,
+    pub resolved: bool,
+    pub signature: Signature,
+    pub jni_signature: str,
+    pub access: Option<u32>,
+}
+
+pub fn MethodInfo.is_constructor(info: MethodInfo) -> bool {
+    info.name == "<init>"
+}
+
+@derive(Eq, Show)
+pub struct FieldInfo {
+    pub name: str,
+    pub value_type: JType,
+    pub declaring_id: u32,
+    pub is_final: bool,
+}

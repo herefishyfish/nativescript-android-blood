@@ -1,0 +1,6 @@
+Package {
+    name: "ns_android_metadata"
+    src: "src"
+    caps: [.Fs]
+    test_caps: [.Fs, .Env, .Stdio]
+}
