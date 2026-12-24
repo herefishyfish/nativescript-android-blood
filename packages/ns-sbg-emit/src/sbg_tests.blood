@@ -1,22 +1,23 @@
 namespace ns.sbg
 
-priv fn make_method(name: str, signature: str) -> OverriddenMethod {
+priv fn make_method(name: str, signature: str, native_name: str) -> OverriddenMethod {
     OverriddenMethod {
         name: name.clone()
         signature: signature.clone()
-        dispatch: name.clone()
+        native_name: native_name.clone()
         is_protected: false
         is_abstract: false
         call_super: .Never
     }
 }
 
-priv fn make_class(blood_type: str, base: str, constructors: Vec<str>, move methods: Vec<OverriddenMethod>) -> ExtendedClass {
+priv fn make_class(type_id: i32, blood_type: str, base: str, constructors: Vec<str>, move methods: Vec<OverriddenMethod>) -> ExtendedClass {
     let ctors: Vec<Constructor> = []
     for sig in constructors {
         ctors.push(Constructor { signature: sig.clone() })
     }
     ExtendedClass {
+        type_id: type_id
         blood_type: blood_type.clone()
         base: base.clone()
         is_interface: false
@@ -30,24 +31,25 @@ priv fn activity_fixture() -> ExtendedClass {
     let on_create = OverriddenMethod {
         name: "onCreate"
         signature: "(Landroid/os/Bundle;)V"
-        dispatch: "onCreate"
+        native_name: "n0"
         is_protected: true
         is_abstract: false
         call_super: .Before
     }
-    make_class("MainActivity", "android/app/Activity", ["()V"], move [on_create])
+    make_class(0, "MainActivity", "android/app/Activity", ["()V"], move [on_create])
 }
 
 priv fn listener_fixture() -> ExtendedClass {
     let on_click = OverriddenMethod {
         name: "onClick"
         signature: "(Landroid/view/View;)V"
-        dispatch: "onClick"
+        native_name: "n0"
         is_protected: false
         is_abstract: true
         call_super: .Never
     }
     ExtendedClass {
+        type_id: 1
         blood_type: "CountTaps"
         base: "android/view/View$$OnClickListener"
         is_interface: true
@@ -67,9 +69,10 @@ test "activity subclass emits extends, super guard, registerInstance, and handle
     expected.push("@SuppressWarnings({\"unchecked\", \"rawtypes\", \"deprecation\"})\n")
     expected.push("public class Activity_MainActivity extends android.app.Activity {\n")
     expected.push("    private final long __bloodPtr;\n\n")
+    expected.push("    private static native void n0(long ptr, long cachePtr, android.os.Bundle arg0);\n\n")
     expected.push("    public Activity_MainActivity() {\n")
     expected.push("        super();\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"MainActivity\", this);\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(0, this);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    protected void onCreate(android.os.Bundle arg0) {\n")
@@ -78,13 +81,15 @@ test "activity subclass emits extends, super guard, registerInstance, and handle
     expected.push("            return;\n")
     expected.push("        }\n")
     expected.push("        super.onCreate(arg0);\n")
-    expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"onCreate\", arg0);\n")
+    expected.push("        n0(this.__bloodPtr, com.tns.BloodRuntime.cachePtr(), arg0);\n")
     expected.push("    }\n\n")
     expected.push("    public long __bloodHandle() {\n")
     expected.push("        return this.__bloodPtr;\n")
     expected.push("    }\n")
     expected.push("}\n")
     assert actual == expected
+    assert !actual.contains("callVoid")
+    assert !actual.contains("callObject")
     assert !actual.contains("finalize")
 }
 
@@ -98,27 +103,30 @@ test "interface implementation emits implements without super guard" {
     expected.push("@SuppressWarnings({\"unchecked\", \"rawtypes\", \"deprecation\"})\n")
     expected.push("public class View_OnClickListener_CountTaps implements android.view.View.OnClickListener {\n")
     expected.push("    private final long __bloodPtr;\n\n")
+    expected.push("    private static native void n0(long ptr, long cachePtr, android.view.View arg0);\n\n")
     expected.push("    public View_OnClickListener_CountTaps() {\n")
     expected.push("        super();\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"CountTaps\", this);\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(1, this);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    public void onClick(android.view.View arg0) {\n")
-    expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"onClick\", arg0);\n")
+    expected.push("        n0(this.__bloodPtr, com.tns.BloodRuntime.cachePtr(), arg0);\n")
     expected.push("    }\n\n")
     expected.push("    public long __bloodHandle() {\n")
     expected.push("        return this.__bloodPtr;\n")
     expected.push("    }\n")
     expected.push("}\n")
     assert actual == expected
+    assert !actual.contains("callVoid")
+    assert !actual.contains("callObject")
     assert !actual.contains("finalize")
 }
 
-test "view subclass handles multiple constructors, boxing, call super after, and arrays" {
+test "view subclass handles multiple constructors, unboxed natives, call super after, and arrays" {
     let on_size = OverriddenMethod {
         name: "onSizeChanged"
         signature: "(IIII)V"
-        dispatch: "onSizeChanged"
+        native_name: "n1"
         is_protected: true
         is_abstract: false
         call_super: .After
@@ -126,20 +134,21 @@ test "view subclass handles multiple constructors, boxing, call super after, and
     let drawable_state = OverriddenMethod {
         name: "onCreateDrawableState"
         signature: "(I)[I"
-        dispatch: "onCreateDrawableState"
+        native_name: "n2"
         is_protected: true
         is_abstract: false
         call_super: .Never
     }
     let view = make_class(
+        2,
         "Dial",
         "android/view/View",
         ["(Landroid/content/Context;)V", "(Landroid/content/Context;Landroid/util/AttributeSet;)V"],
         move [
-            make_method("onTouchEvent", "(Landroid/view/MotionEvent;)Z"),
+            make_method("onTouchEvent", "(Landroid/view/MotionEvent;)Z", "n0"),
             on_size,
             drawable_state,
-            make_method("addTags", "([Ljava/lang/String;[[J)V"),
+            make_method("addTags", "([Ljava/lang/String;[[J)V", "n3"),
         ],
     )
     let actual = java_proxy(view)?
@@ -149,18 +158,22 @@ test "view subclass handles multiple constructors, boxing, call super after, and
     expected.push("@SuppressWarnings({\"unchecked\", \"rawtypes\", \"deprecation\"})\n")
     expected.push("public class View_Dial extends android.view.View {\n")
     expected.push("    private final long __bloodPtr;\n\n")
+    expected.push("    private static native boolean n0(long ptr, long cachePtr, android.view.MotionEvent arg0);\n")
+    expected.push("    private static native void n1(long ptr, long cachePtr, int arg0, int arg1, int arg2, int arg3);\n")
+    expected.push("    private static native int[] n2(long ptr, long cachePtr, int arg0);\n")
+    expected.push("    private static native void n3(long ptr, long cachePtr, java.lang.String[] arg0, long[][] arg1);\n\n")
     expected.push("    public View_Dial(android.content.Context arg0) {\n")
     expected.push("        super(arg0);\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"Dial\", this);\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(2, this);\n")
     expected.push("    }\n\n")
     expected.push("    public View_Dial(android.content.Context arg0, android.util.AttributeSet arg1) {\n")
     expected.push("        super(arg0, arg1);\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"Dial\", this);\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(2, this);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    public boolean onTouchEvent(android.view.MotionEvent arg0) {\n")
     expected.push("        if (this.__bloodPtr == 0) return super.onTouchEvent(arg0);\n")
-    expected.push("        return (Boolean) com.tns.BloodRuntime.callObject(this.__bloodPtr, \"onTouchEvent\", arg0);\n")
+    expected.push("        return n0(this.__bloodPtr, com.tns.BloodRuntime.cachePtr(), arg0);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    protected void onSizeChanged(int arg0, int arg1, int arg2, int arg3) {\n")
@@ -168,13 +181,13 @@ test "view subclass handles multiple constructors, boxing, call super after, and
     expected.push("            super.onSizeChanged(arg0, arg1, arg2, arg3);\n")
     expected.push("            return;\n")
     expected.push("        }\n")
-    expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"onSizeChanged\", arg0, arg1, arg2, arg3);\n")
+    expected.push("        n1(this.__bloodPtr, com.tns.BloodRuntime.cachePtr(), arg0, arg1, arg2, arg3);\n")
     expected.push("        super.onSizeChanged(arg0, arg1, arg2, arg3);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    protected int[] onCreateDrawableState(int arg0) {\n")
     expected.push("        if (this.__bloodPtr == 0) return super.onCreateDrawableState(arg0);\n")
-    expected.push("        return (int[]) com.tns.BloodRuntime.callObject(this.__bloodPtr, \"onCreateDrawableState\", arg0);\n")
+    expected.push("        return n2(this.__bloodPtr, com.tns.BloodRuntime.cachePtr(), arg0);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    public void addTags(java.lang.String[] arg0, long[][] arg1) {\n")
@@ -182,14 +195,37 @@ test "view subclass handles multiple constructors, boxing, call super after, and
     expected.push("            super.addTags(arg0, arg1);\n")
     expected.push("            return;\n")
     expected.push("        }\n")
-    expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"addTags\", (Object) arg0, (Object) arg1);\n")
+    expected.push("        n3(this.__bloodPtr, com.tns.BloodRuntime.cachePtr(), arg0, arg1);\n")
     expected.push("    }\n\n")
     expected.push("    public long __bloodHandle() {\n")
     expected.push("        return this.__bloodPtr;\n")
     expected.push("    }\n")
     expected.push("}\n")
     assert actual == expected
+    assert !actual.contains("callVoid")
+    assert !actual.contains("callObject")
     assert !actual.contains("finalize")
+}
+
+test "zero-arg native method omits trailing comma" {
+    let cls = make_class(0, "Tick", "java/lang/Object", ["()V"], move [make_method("hashCode", "()I", "n0")])
+    let actual = java_proxy(cls)?
+    assert actual.contains("    private static native int n0(long ptr, long cachePtr);\n")
+    assert actual.contains("        return n0(this.__bloodPtr, com.tns.BloodRuntime.cachePtr());\n")
+    assert !actual.contains("callVoid")
+    assert !actual.contains("callObject")
+    assert !actual.contains("finalize")
+}
+
+test "jni_export_name applies JNI 1.6 short-name mangling" {
+    assert jni_export_name("com/tns/gen/android/app/Activity_MainActivity", "n0") ==
+        "Java_com_tns_gen_android_app_Activity_1MainActivity_n0"
+    assert jni_export_name("com/tns/gen/android/view/View_OnClickListener_CountTaps", "n0") ==
+        "Java_com_tns_gen_android_view_View_1OnClickListener_1CountTaps_n0"
+    assert jni_export_name("com/tns/gen/pkg/Outer$$Inner_Sub", "cb_0;[$$x") ==
+        "Java_com_tns_gen_pkg_Outer_00024Inner_1Sub_cb_10_2_3_00024x"
+    assert jni_export_name("a/b;c[d_e$$f", "g/h") ==
+        "Java_a_b_2c_3d_1e_00024f_g/h"
 }
 
 test "manifest round-trips through json and invalid input fails" {
@@ -203,7 +239,7 @@ test "manifest round-trips through json and invalid input fails" {
 }
 
 test "invalid signatures return SbgError.InvalidSignature" {
-    let bad_cls = make_class("Bad", "android/view/View", ["not-a-sig"], move [])
+    let bad_cls = make_class(0, "Bad", "android/view/View", ["not-a-sig"], move [])
     let res = try java_proxy(bad_cls)
     assert res.is_err()
 }
