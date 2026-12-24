@@ -88,16 +88,16 @@ label.set_text("Hello from Blood")?
 
 Blood reserves `view` and `self` as keywords. `ns-android-bindgen` appends an underscore to reserved Java package and member names, so `android.view` becomes `android.view_`.
 
-Use doc-comment directives to subclass a Java class or implement an interface:
+Use the `@java.extend` and `@java.override` attributes from `ns-android-runtime` to subclass a Java class or implement an interface:
 
 ```blood
-/// @java_extend("android.view.View$OnClickListener")
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
 pub struct CountTaps {
 	pub label: ns.android.runtime.WeakRef,
 	pub taps: u32,
 }
 
-/// @java_override
 pub fn CountTaps.on_click(
 	mut counter: CountTaps,
 	button: android.view_.View,
@@ -106,9 +106,11 @@ pub fn CountTaps.on_click(
 }
 ```
 
+Nested Java classes can be written with dotted names (`"android.view.View.OnClickListener"`) or raw strings (`r"android.view.View$OnClickListener"`). `@java.extend(class: "...")` is also accepted.
+
 Add `pub fn TypeName.default() -> TypeName` when Java instantiates the proxy directly, as Android does for an `Activity`. For objects created in Blood, call `value.into_java()?` to allocate a `std.hot` handle and construct the Java proxy.
 
-Void overrides call `super` before invoking Blood. Pass `super = "after"` or `super = "never"` in `/// @java_override(super = "never")` to change that order.
+Void overrides call `super` before invoking Blood. Pass a mode or explicit JNI signature in `@java.override`, such as `@java.override(on_size_changed: "after")`, `@java.override(on_create: "never")`, or `@java.override(on_size_changed: "onSizeChanged(IIII)V|after")`. List all overrides for a struct in a single `@java.override(...)` attribute.
 
 Because Blood has no automatic superclass coercion, call generated helpers such as `this.as_context()` and `label.as_view()` when passing a subclass to a method that expects a base type.
 
@@ -120,7 +122,7 @@ This repository ports the architecture of `nativescript-android-rust` to Blood w
 
 - `packages/ns-android-runtime` models JNI calls through the Blood `Jni` effect service and implements the live vtable in the `LiveJni` layer over a sealed `extern service JniCall`. Unit tests swap in `MockJni` without a JVM.
 - Proxy instances live in `std.hot` keyed boxes (`std.hot.try_box_new_shared_with_key`, `try_box_lease`, `box_restore`, and `box_retire`) instead of Rust heap pointers.
-- `ns-blood-gen` scans Blood source files for doc-comment directives (`@java_extend` and `@java_override`) instead of using compiler proc-macros.
+- `ns-blood-gen` scans Blood source files for the compiler-resolved `@java.extend` and `@java.override` marker traits defined in `ns-android-runtime` instead of using compiler proc-macros.
 - Gradle targets `arm64-v8a` with `minSdk = 28` and `compileSdk = 35`.
 - The codebase contains no C source files. The compiled `libhello_blood_activity.so` links only against `libc.so` and `libdl.so`.
 

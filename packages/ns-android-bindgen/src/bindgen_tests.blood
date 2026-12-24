@@ -16,14 +16,14 @@ priv fn load_fixture() -> ns.android.metadata.Metadata needs { std.sys.Fs } fail
 
 priv fn hello_blood_source() -> str {
     let s = "namespace hello_blood\n\n"
-    s.push("/// @java_extend(\"android.app.Activity\")\n")
+    s.push("@java.extend(\"android.app.Activity\")\n")
+    s.push("@java.override(on_create)\n")
     s.push("pub struct MainActivity {\n")
     s.push("    pub count: i32,\n")
     s.push("}\n\n")
     s.push("pub fn MainActivity.default() -> MainActivity {\n")
     s.push("    MainActivity { count: 0i32 }\n")
     s.push("}\n\n")
-    s.push("/// @java_override\n")
     s.push("pub fn MainActivity.on_create(\n")
     s.push("    mut me: MainActivity,\n")
     s.push("    this: android.app.Activity,\n")
@@ -50,14 +50,12 @@ priv fn hello_blood_source() -> str {
     s.push("    )?\n")
     s.push("    bar.show()?\n")
     s.push("}\n\n")
-    s.push("/// @java_extend(\"android.view.View")
-    s.push("$$")
-    s.push("OnClickListener\")\n")
+    s.push("@java.extend(\"android.view.View.OnClickListener\")\n")
+    s.push("@java.override(on_click)\n")
     s.push("pub struct CountTaps {\n")
     s.push("    pub label_weak: ns.android.runtime.WeakRef,\n")
     s.push("    pub taps: i32,\n")
     s.push("}\n\n")
-    s.push("/// @java_override\n")
     s.push("pub fn CountTaps.on_click(mut me: CountTaps, v: android.view_.View) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
     s.push("    me.taps += 1i32\n")
     s.push("}\n")
@@ -94,13 +92,16 @@ test "naming handles camelCase, acronyms, keywords, nested types, and escaping" 
 test "source scanner parses extends, overrides, default, and skips gen dir" {
     let scan = SourceScan.new()
     let src = "namespace demo.app\n"
-    src.push("/// @java_extend(\"android.app.Activity\")\n")
+    src.push("@java.extend(\"android.app.Activity\")\n")
+    src.push("@derive(Copy)\n")
+    src.push("@java.override(on_create: \"onCreate(Landroid/os/Bundle;)V|after\", on_resume: \"never\", on_pause: \"onPause()V\")\n")
     src.push("pub struct MyAct {}\n")
     src.push("pub fn MyAct.default() -> MyAct { MyAct {} }\n")
-    src.push("/// @java_override(\"onCreate(Landroid/os/Bundle;)V\", super = \"after\")\n")
     src.push("pub fn MyAct.on_create(mut me: MyAct, this: android.app.Activity, saved: Option<android.os.Bundle>) needs { Jni } fails { JavaError } {}\n")
+    src.push("pub fn MyAct.on_resume(mut me: MyAct) {}\n")
+    src.push("pub fn MyAct.on_pause(mut me: MyAct) {}\n")
     scan.add_source(src)?
-    scan.finalize()
+    scan.finalize()?
 
     assert scan.namespace_name == "demo.app"
     assert scan.mentions("MyAct")
@@ -109,7 +110,7 @@ test "source scanner parses extends, overrides, default, and skips gen dir" {
     assert scan.extended[0].blood_type == "MyAct"
     assert scan.extended[0].base_java == "android.app.Activity"
     assert scan.extended[0].has_default
-    assert scan.extended[0].overrides.len() == 1
+    assert scan.extended[0].overrides.len() == 3
     let ov = scan.extended[0].overrides[0]
     assert ov.self_is_mut
     assert ov.has_this
@@ -120,6 +121,53 @@ test "source scanner parses extends, overrides, default, and skips gen dir" {
     assert ov.needs_jni
     assert ov.explicit_java_sig == .Some("onCreate(Landroid/os/Bundle;)V")
     assert ov.call_super == .Some(.After)
+    assert scan.extended[0].overrides[1].explicit_java_sig == .None
+    assert scan.extended[0].overrides[1].call_super == .Some(.Never)
+    assert scan.extended[0].overrides[2].explicit_java_sig == .Some("onPause()V")
+    assert scan.extended[0].overrides[2].call_super == .None
+
+    let variants = SourceScan.new()
+    let vsrc_a = "namespace demo.app\n"
+    vsrc_a.push("pub fn Listener.on_click(mut me: Listener, v: android.view_.View) {}\n")
+    let vsrc_b = "namespace demo.app\n"
+    vsrc_b.push("@java.extend(class: \"android.app.Activity\")\n")
+    vsrc_b.push("pub struct NamedAct {}\n")
+    vsrc_b.push("@java.extend(r\"android.view.View")
+    vsrc_b.push("$$")
+    vsrc_b.push("OnClickListener\")\n")
+    vsrc_b.push("@java.override(on_click)\n")
+    vsrc_b.push("pub struct Listener {}\n")
+    variants.add_source(vsrc_a)?
+    variants.add_source(vsrc_b)?
+    variants.finalize()?
+    assert variants.extended.len() == 2
+    assert variants.extended[0].base_java == "android.app.Activity"
+    assert variants.extended[0].overrides.len() == 0
+    assert variants.extended[1].base_java == "android.view.View$$OnClickListener"
+    assert variants.extended[1].overrides.len() == 1
+    assert variants.extended[1].overrides[0].blood_method == "on_click"
+
+    let ignored = SourceScan.new()
+    let old_src = "namespace demo.app\n"
+    old_src.push("/// @java_extend(\"android.app.Activity\")\n")
+    old_src.push("pub struct Legacy {}\n")
+    old_src.push("/// @java_override\n")
+    old_src.push("pub fn Legacy.on_create(mut me: Legacy) {}\n")
+    ignored.add_source(old_src)?
+    ignored.finalize()?
+    assert ignored.extended.len() == 0
+
+    let missing = SourceScan.new()
+    let miss_src = "namespace demo.app\n"
+    miss_src.push("@java.extend(\"android.app.Activity\")\n")
+    miss_src.push("@java.override(on_create)\n")
+    miss_src.push("pub struct Bar {}\n")
+    missing.add_source(miss_src)?
+    let miss_res = try missing.finalize()
+    match miss_res {
+        .Err(.InvalidDirective { message }) => assert message.contains("Bar.on_create"),
+        _ => assert false,
+    }
 
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let tmp = std.r#test.TempDir.with_prefix("ns-bindgen-scan-")?
@@ -128,7 +176,7 @@ test "source scanner parses extends, overrides, default, and skips gen dir" {
         let gen_dir = std.path.join(src_dir, "gen")
         std.sys.Fs.make_dir_all(gen_dir)?
         std.sys.write_text(std.path.join(src_dir, "app.blood"), src)?
-        std.sys.write_text(std.path.join(gen_dir, "ignored.blood"), "namespace bogus\n/// @java_extend(\"android.view.View\")\npub struct Ignored {}\n")?
+        std.sys.write_text(std.path.join(gen_dir, "ignored.blood"), "namespace bogus\n@java.extend(\"android.view.View\")\npub struct Ignored {}\n")?
 
         let dir_scan = SourceScan.from_dir(src_dir)?
         assert dir_scan.extended.len() == 1
@@ -141,7 +189,7 @@ test "generate emits bindings, dispatch, manifest, and keep rules for hello_bloo
         let metadata = load_fixture()?
         let scan = SourceScan.new()
         scan.add_source(hello_blood_source())?
-        scan.finalize()
+        scan.finalize()?
 
         let out = generate(metadata, [], scan)?
         assert out.bindings_blood.contains("namespace android.widget")
@@ -189,23 +237,23 @@ test "override resolution rejects bad names, final classes, final methods, and i
         let metadata = load_fixture()?
 
         let bad_method = SourceScan.new()
-        bad_method.add_source("namespace t\n/// @java_extend(\"android.app.Activity\")\npub struct A {}\n/// @java_override\npub fn A.on_craete(a: A) {}\n")?
-        bad_method.finalize()
+        bad_method.add_source("namespace t\n@java.extend(\"android.app.Activity\")\n@java.override(on_craete)\npub struct A {}\npub fn A.on_craete(a: A) {}\n")?
+        bad_method.finalize()?
         assert (try generate(metadata, [], bad_method)).is_err()
 
         let final_cls = SourceScan.new()
-        final_cls.add_source("namespace t\n/// @java_extend(\"android.os.Bundle\")\npub struct B {}\n")?
-        final_cls.finalize()
+        final_cls.add_source("namespace t\n@java.extend(\"android.os.Bundle\")\npub struct B {}\n")?
+        final_cls.finalize()?
         assert (try generate(metadata, [], final_cls)).is_err()
 
         let final_meth = SourceScan.new()
-        final_meth.add_source("namespace t\n/// @java_extend(\"android.app.Activity\")\npub struct C {}\n/// @java_override\npub fn C.run_on_ui_thread(c: C, r: java.lang.Runnable) {}\n")?
-        final_meth.finalize()
+        final_meth.add_source("namespace t\n@java.extend(\"android.app.Activity\")\n@java.override(run_on_ui_thread)\npub struct C {}\npub fn C.run_on_ui_thread(c: C, r: java.lang.Runnable) {}\n")?
+        final_meth.finalize()?
         assert (try generate(metadata, [], final_meth)).is_err()
 
         let super_abs = SourceScan.new()
-        super_abs.add_source("namespace t\n/// @java_extend(\"android.view.View$$OnClickListener\")\npub struct L {}\n/// @java_override(super = \"after\")\npub fn L.on_click(l: L, v: android.view_.View) {}\n")?
-        super_abs.finalize()
+        super_abs.add_source("namespace t\n@java.extend(\"android.view.View.OnClickListener\")\n@java.override(on_click: \"after\")\npub struct L {}\npub fn L.on_click(l: L, v: android.view_.View) {}\n")?
+        super_abs.finalize()?
         assert (try generate(metadata, [], super_abs)).is_err()
     }
 }
@@ -215,18 +263,17 @@ test "override resolution disambiguates overloads and handles non-void returns" 
         let metadata = load_fixture()?
         let scan = SourceScan.new()
         let src = "namespace t\n"
-        src.push("/// @java_extend(\"android.view.ViewGroup\")\n")
+        src.push("@java.extend(\"android.view.ViewGroup\")\n")
+        src.push("@java.override(add_view)\n")
         src.push("pub struct MyGroup {}\n")
-        src.push("/// @java_override\n")
         src.push("pub fn MyGroup.add_view(mut me: MyGroup, v: android.view_.View, idx: i32) {}\n")
-        src.push("/// @java_override\n")
         src.push("pub fn MyGroup.add_view(mut me: MyGroup, v: android.view_.View, lp: android.view_.ViewGroup_LayoutParams) {}\n")
-        src.push("/// @java_extend(\"android.widget.Button\")\n")
+        src.push("@java.extend(\"android.widget.Button\")\n")
+        src.push("@java.override(on_touch_event)\n")
         src.push("pub struct MyBtn {}\n")
-        src.push("/// @java_override\n")
         src.push("pub fn MyBtn.on_touch_event(mut me: MyBtn, ev: android.view_.MotionEvent) -> bool { true }\n")
         scan.add_source(src)?
-        scan.finalize()
+        scan.finalize()?
 
         let out = generate(metadata, [], scan)?
         assert out.manifest.classes.len() == 2

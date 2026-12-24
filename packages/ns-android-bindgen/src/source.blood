@@ -1,4 +1,4 @@
-/// Scans Blood source files for Java class references, `@java_extend`, and `@java_override`.
+/// Scans Blood source files for Java class references, `@java.extend`, and `@java.override`.
 namespace ns.android.bindgen
 
 pub struct ParsedParam {
@@ -36,11 +36,11 @@ pub struct SourceScan {
     pub identifiers: Set<str>,
     pub extended: Vec<ExtendedSpec>,
     priv default_keys: Set<str>,
-    priv pending_overrides: Map<str, Vec<OverrideSpec>>,
+    priv companion_fns: Map<str, Vec<OverrideSpec>>,
+    priv pending_declared: Vec<Vec<DeclaredOverride>>,
 }
 
 priv enum Token {
-    DocComment { text: str },
     Ident { text: str },
     StrLit { text: str },
     Punct { text: str },
@@ -129,15 +129,9 @@ priv fn tokenize(src: str) -> Vec<Token> {
             continue
         }
         if b == '/' && i + 1 < n && bytes[i + 1] == '/' {
-            let is_doc = i + 2 < n && bytes[i + 2] == '/'
-            let start = if is_doc { i + 3 } else { i + 2 }
-            let end = start
+            let end = i + 2
             while end < n && bytes[end] != '\n' {
                 end += 1
-            }
-            if is_doc {
-                let slice: view str = src[start..end]
-                out.push(.DocComment { text: slice.trim() })
             }
             i = if end < n { end + 1 } else { n }
             continue
@@ -226,31 +220,10 @@ priv fn tokenize(src: str) -> Vec<Token> {
     out
 }
 
-priv fn trim_quotes(s: str) -> str fails { BindgenError } {
-    let t = s.trim()
-    if t.len() < 2 || !t.starts_with("\"") || !t.ends_with("\"") {
-        fail .InvalidDirective { message: "expected quoted string, got `$t`" }
-    }
-    let inner: view str = t[1..(t.len() - 1)]
-    inner.to_owned()
-}
-
-priv fn parse_extend_directive(doc: str) -> Option<str> fails { BindgenError } {
-    let t = doc.trim()
-    if !t.starts_with("@java_extend") {
-        return .None
-    }
-    let rest: view str = t[12..t.len()]
-    let rt = rest.trim()
-    if !rt.starts_with("(") || !rt.ends_with(")") {
-        fail .InvalidDirective { message: "malformed `@java_extend` directive: `$t`" }
-    }
-    let inner: view str = rt[1..(rt.len() - 1)]
-    let base = trim_quotes(inner.to_owned())?
-    if base.is_empty() {
-        fail .InvalidDirective { message: "`@java_extend` class name cannot be empty" }
-    }
-    .Some(move base)
+priv struct DeclaredOverride {
+    blood_method: str,
+    explicit_java_sig: Option<str>,
+    call_super: Option<ns.sbg.CallSuper>,
 }
 
 priv fn parse_call_super(value: str) -> ns.sbg.CallSuper fails { BindgenError } {
@@ -262,88 +235,114 @@ priv fn parse_call_super(value: str) -> ns.sbg.CallSuper fails { BindgenError } 
     }
 }
 
-priv struct OverrideDirective {
-    explicit_java_sig: Option<str>,
-    call_super: Option<ns.sbg.CallSuper>,
+priv fn tok_str_lit(tokens: [Token], i: u64) -> Option<str> {
+    if i >= tokens.len() { return .None }
+    match tokens[i] {
+        .StrLit { text } => .Some(text.clone()),
+        _ => .None,
+    }
 }
 
-priv fn split_directive_args(inner: str) -> Vec<str> {
-    let parts: Vec<str> = []
-    let bytes = std.bytes.of_str(inner)
-    let in_str = false
-    let start = 0u64
-    let i = 0u64
-    while i < bytes.len() {
-        let b = bytes[i]
-        if in_str {
-            if b == '\\' && i + 1 < bytes.len() {
-                i += 2
-                continue
-            }
-            if b == '"' {
-                in_str = false
-            }
-        } else if b == '"' {
-            in_str = true
-        } else if b == ',' {
-            let part: view str = inner[start..i]
-            let tp = part.trim()
-            if !tp.is_empty() {
-                parts.push(move tp)
-            }
-            start = i + 1
+priv fn parse_extend_attr(tokens: [Token], has_parens: bool, start: u64, end: u64) -> str fails { BindgenError } {
+    if !has_parens {
+        fail .InvalidDirective { message: "malformed `@java.extend` attribute: expected `(\"<class>\")`" }
+    }
+    let last = end
+    if last > start && tok_is_punct(tokens, last - 1, ",") {
+        last -= 1
+    }
+    let len = last - start
+    let base = if len == 1 {
+        tok_str_lit(tokens, start) ?? {
+            fail .InvalidDirective { message: "malformed `@java.extend` attribute: expected string literal class name" }
         }
-        i += 1
+    } else if len == 3 && tok_is_ident(tokens, start, "class") && tok_is_punct(tokens, start + 1, ":") {
+        tok_str_lit(tokens, start + 2) ?? {
+            fail .InvalidDirective { message: "malformed `@java.extend` attribute: expected string literal after `class:`" }
+        }
+    } else {
+        fail .InvalidDirective { message: "malformed `@java.extend` attribute: expected `(\"...\")` or `(class: \"...\")`" }
     }
-    let tail: view str = inner[start..inner.len()]
-    let tt = tail.trim()
-    if !tt.is_empty() {
-        parts.push(move tt)
+    if base.is_empty() {
+        fail .InvalidDirective { message: "`@java.extend` class name cannot be empty" }
     }
-    parts
+    base
 }
 
-priv fn parse_override_directive(doc: str) -> Option<OverrideDirective> fails { BindgenError } {
-    let t = doc.trim()
-    if !t.starts_with("@java_override") {
-        return .None
+priv fn parse_override_spec(move meth: str, spec: str) -> DeclaredOverride fails { BindgenError } {
+    let trimmed = spec.trim()
+    if trimmed == "before" || trimmed == "after" || trimmed == "never" {
+        return DeclaredOverride {
+            blood_method: move meth,
+            explicit_java_sig: .None,
+            call_super: .Some(parse_call_super(trimmed)?),
+        }
     }
-    let rest: view str = t[14..t.len()]
-    let rt = rest.trim()
-    if rt.is_empty() {
-        return .Some(OverrideDirective { explicit_java_sig: .None, call_super: .None })
+    if trimmed.contains("|") {
+        let bar = std.text.find(trimmed, "|") catch {
+            NotFound => fail .InvalidDirective { message: "malformed `@java.override` spec `$trimmed` for `$meth`" },
+        }
+        let lview: view str = trimmed[0..bar]
+        let rview: view str = trimmed[(bar + 1)..trimmed.len()]
+        let sig = lview.trim()
+        let mode = rview.trim()
+        if sig.is_empty() {
+            fail .InvalidDirective { message: "empty JNI signature in `@java.override` for `$meth`" }
+        }
+        return DeclaredOverride {
+            blood_method: move meth,
+            explicit_java_sig: .Some(move sig),
+            call_super: .Some(parse_call_super(mode)?),
+        }
     }
-    if !rt.starts_with("(") || !rt.ends_with(")") {
-        fail .InvalidDirective { message: "malformed `@java_override` directive: `$t`" }
+    if trimmed.contains("(") {
+        return DeclaredOverride {
+            blood_method: move meth,
+            explicit_java_sig: .Some(move trimmed),
+            call_super: .None,
+        }
     }
-    let inner: view str = rt[1..(rt.len() - 1)]
-    let args = split_directive_args(inner.to_owned())
-    let explicit_sig: Option<str> = .None
-    let call_super: Option<ns.sbg.CallSuper> = .None
-    for arg in args {
-        if arg.starts_with("\"") {
-            if explicit_sig.is_some() {
-                fail .InvalidDirective { message: "duplicate signature in `@java_override`: `$t`" }
+    fail .InvalidDirective {
+        message: "invalid `@java.override` spec `$trimmed` for `$meth` (expected \"before\", \"after\", \"never\", or \"javaName(sig)[|mode]\")",
+    }
+}
+
+priv fn parse_override_attr(tokens: [Token], has_parens: bool, start: u64, end: u64) -> Vec<DeclaredOverride> fails { BindgenError } {
+    if !has_parens {
+        fail .InvalidDirective { message: "malformed `@java.override` attribute: expected `(method, ...)`" }
+    }
+    let out: Vec<DeclaredOverride> = []
+    let estart = start
+    for k in start..=end {
+        if k == end || tok_is_punct(tokens, k, ",") {
+            if k == estart {
+                if k == end {
+                    break
+                }
+                fail .InvalidDirective { message: "empty entry in `@java.override` attribute" }
             }
-            explicit_sig = .Some(trim_quotes(arg)?)
-        } else if arg.contains("=") {
-            let eq = std.text.find(arg, "=") catch {
-                NotFound => fail .InvalidDirective { message: "malformed `@java_override` argument: `$arg`" },
+            let elen = k - estart
+            let meth = tok_ident(tokens, estart) ?? {
+                fail .InvalidDirective { message: "malformed `@java.override` entry: expected method name" }
             }
-            let kview: view str = arg[0..eq]
-            let vview: view str = arg[(eq + 1)..arg.len()]
-            let key = kview.trim()
-            let val = trim_quotes(vview.to_owned())?
-            if key == "super" {
-                call_super = .Some(parse_call_super(val)?)
+            if elen == 1 {
+                out.push(DeclaredOverride {
+                    blood_method: move meth,
+                    explicit_java_sig: .None,
+                    call_super: .None,
+                })
+            } else if elen == 3 && tok_is_punct(tokens, estart + 1, ":") {
+                let spec = tok_str_lit(tokens, estart + 2) ?? {
+                    fail .InvalidDirective { message: "malformed `@java.override` entry for `$meth`: expected string literal after `:`" }
+                }
+                out.push(parse_override_spec(move meth, spec)?)
             } else {
-                fail .InvalidDirective { message: "unknown `@java_override` option `$key`" }
+                fail .InvalidDirective { message: "malformed `@java.override` entry for `$meth`" }
             }
-        } else {
-            fail .InvalidDirective { message: "malformed `@java_override` argument: `$arg`" }
+            estart = k + 1
         }
     }
-    .Some(OverrideDirective { explicit_java_sig: move explicit_sig, call_super })
+    out
 }
 
 priv fn tok_ident(tokens: [Token], i: u64) -> Option<str> {
@@ -375,7 +374,6 @@ priv fn token_text(tok: Token) -> str {
         .Ident { text } => text.clone(),
         .Punct { text } => text.clone(),
         .StrLit { text } => text.clone(),
-        .DocComment { text } => text.clone(),
         .Other => "",
     }
 }
@@ -617,6 +615,10 @@ priv fn spec_key(ns_name: str, ty: str) -> str {
     if ns_name.is_empty() { ty.clone() } else { "$ns_name::$ty" }
 }
 
+priv fn fn_key(ns_name: str, ty: str, meth: str) -> str {
+    "${spec_key(ns_name, ty)}::$meth"
+}
+
 pub fn SourceScan.new() -> SourceScan {
     SourceScan {
         namespace_name: "",
@@ -624,7 +626,8 @@ pub fn SourceScan.new() -> SourceScan {
         identifiers: Set.new(),
         extended: [],
         default_keys: Set.new(),
-        pending_overrides: Map.new(),
+        companion_fns: Map.new(),
+        pending_declared: [],
     }
 }
 
@@ -637,27 +640,57 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
     let tokens = tokenize(code)
     let cur_ns = ""
     let pending_extend: Option<str> = .None
-    let pending_override: Option<OverrideDirective> = .None
+    let pending_overrides: Vec<DeclaredOverride> = []
+    let has_pending_override_attr = false
     let i = 0u64
     while i < tokens.len() {
         match tokens[i] {
-            .DocComment { text } => {
-                if parse_extend_directive(text)? is .Some(base) {
-                    pending_extend = .Some(move base)
-                }
-                if parse_override_directive(text)? is .Some(ov) {
-                    pending_override = .Some(move ov)
-                }
-                i += 1
-            }
             .Punct { text } if text == "@" => {
-                i += 1
-                if i < tokens.len() && tok_ident(tokens, i).is_some() {
-                    i += 1
-                    if tok_is_punct(tokens, i, "(") {
-                        i = skip_balanced_parens(tokens, i) + 1
+                let parts: Vec<str> = []
+                let j = i + 1
+                if tok_ident(tokens, j) is .Some(first) {
+                    parts.push(move first)
+                    j += 1
+                    while tok_is_punct(tokens, j, ".") {
+                        if tok_ident(tokens, j + 1) is .Some(seg) {
+                            parts.push(move seg)
+                            j += 2
+                        } else {
+                            break
+                        }
                     }
                 }
+                let attr_path = std.text.join(parts, ".")
+                let has_parens = tok_is_punct(tokens, j, "(")
+                let arg_start = j
+                let arg_end = j
+                let next_i = j
+                if has_parens {
+                    let close = skip_balanced_parens(tokens, j)
+                    if close >= tokens.len() {
+                        if attr_path == "java.extend" || attr_path == "java.override" {
+                            fail .InvalidDirective { message: "unterminated `@$attr_path` attribute" }
+                        }
+                        next_i = tokens.len()
+                    } else {
+                        arg_start = j + 1
+                        arg_end = close
+                        next_i = close + 1
+                    }
+                }
+                if attr_path == "java.extend" {
+                    if pending_extend.is_some() {
+                        fail .InvalidDirective { message: "duplicate `@java.extend` attribute" }
+                    }
+                    pending_extend = .Some(parse_extend_attr(tokens, has_parens, arg_start, arg_end)?)
+                } else if attr_path == "java.override" {
+                    if has_pending_override_attr {
+                        fail .InvalidDirective { message: "duplicate `@java.override` attribute on the same struct" }
+                    }
+                    has_pending_override_attr = true
+                    pending_overrides = parse_override_attr(tokens, has_parens, arg_start, arg_end)?
+                }
+                i = next_i
             }
             .Ident { text } if text == "pub" || text == "priv" => {
                 i += 1
@@ -682,7 +715,8 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     scan.namespace_name = cur_ns.clone()
                 }
                 pending_extend = .None
-                pending_override = .None
+                pending_overrides = []
+                has_pending_override_attr = false
                 i = j
             }
             .Ident { text } if text == "struct" => {
@@ -696,17 +730,22 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                             has_default: false,
                             overrides: [],
                         })
+                        scan.pending_declared.push(std.mem.take(mut pending_overrides))
+                    } else if has_pending_override_attr {
+                        fail .InvalidDirective { message: "`@java.override` on `$struct_name` requires `@java.extend`" }
                     }
                     i += 2
                 } else {
                     pending_extend = .None
                     i += 1
                 }
-                pending_override = .None
+                pending_overrides = []
+                has_pending_override_attr = false
             }
             .Ident { text } if text == "fn" => {
-                let ov_dir = std.mem.take(mut pending_override)
                 pending_extend = .None
+                pending_overrides = []
+                has_pending_override_attr = false
                 if parse_fn_header(tokens, i) is .Some(hdr) {
                     scan.identifiers.insert(hdr.blood_type.clone())
                     scan.identifiers.insert(hdr.blood_method.clone())
@@ -714,37 +753,33 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                         scan.default_keys.insert(spec_key(cur_ns, hdr.blood_type))
                         scan.default_keys.insert(hdr.blood_type.clone())
                     }
-                    if ov_dir is .Some(dir) {
-                        let key = spec_key(cur_ns, hdr.blood_type)
-                        let ov = OverrideSpec {
-                            blood_type: hdr.blood_type.clone(),
-                            blood_method: hdr.blood_method.clone(),
-                            self_is_mut: hdr.self_is_mut,
-                            has_this: hdr.has_this,
-                            this_type: hdr.this_type.clone(),
-                            params: move hdr.params,
-                            ret_type: hdr.ret_type.clone(),
-                            ret_is_option: hdr.ret_is_option,
-                            has_fails: hdr.has_fails,
-                            needs_jni: hdr.needs_jni,
-                            explicit_java_sig: move dir.explicit_java_sig,
-                            call_super: dir.call_super,
-                        }
-                        scan.pending_overrides.push_entry(move key, move ov)
+                    let key = fn_key(cur_ns, hdr.blood_type, hdr.blood_method)
+                    let ov = OverrideSpec {
+                        blood_type: hdr.blood_type.clone(),
+                        blood_method: hdr.blood_method.clone(),
+                        self_is_mut: hdr.self_is_mut,
+                        has_this: hdr.has_this,
+                        this_type: hdr.this_type.clone(),
+                        params: move hdr.params,
+                        ret_type: hdr.ret_type.clone(),
+                        ret_is_option: hdr.ret_is_option,
+                        has_fails: hdr.has_fails,
+                        needs_jni: hdr.needs_jni,
+                        explicit_java_sig: .None,
+                        call_super: .None,
                     }
+                    scan.companion_fns.push_entry(move key, move ov)
                     i = hdr.end_idx
                 } else {
                     i += 1
                 }
             }
             .Ident { text } => {
-                if text != "enum" && text != "const" && text != "test" && text != "trait" && text != "impl" &&
-                   text != "service" && text != "layer" && text != "linear" {
-                    // Identifiers inside expressions/signatures do not clear pending doc comments
-                    // unless they start a different item.
-                } else {
+                if text == "enum" || text == "const" || text == "test" || text == "trait" || text == "impl" ||
+                   text == "service" || text == "layer" || text == "linear" {
                     pending_extend = .None
-                    pending_override = .None
+                    pending_overrides = []
+                    has_pending_override_attr = false
                 }
                 scan.identifiers.insert(text.clone())
                 let parts: Vec<str> = [text.clone()]
@@ -770,17 +805,34 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
     }
 }
 
-/// Attaches discovered `default()` functions and `@java_override` methods to `@java_extend` specs.
-pub fn SourceScan.finalize(mut scan: SourceScan) {
+/// Attaches discovered `default()` functions and `@java.override` companion methods to `@java.extend` specs.
+pub fn SourceScan.finalize(mut scan: SourceScan) fails { BindgenError } {
+    let declared_lists = std.mem.take(mut scan.pending_declared)
     for idx in 0..scan.extended.len() {
         let key = spec_key(scan.extended[idx].blood_namespace, scan.extended[idx].blood_type)
         let ty = scan.extended[idx].blood_type.clone()
         if scan.default_keys.contains(key) || scan.default_keys.contains(ty) {
             scan.extended[idx].has_default = true
         }
-        if scan.pending_overrides.remove(key) is .Some(ovs) {
-            for ov in move ovs {
-                scan.extended[idx].overrides.push(move ov)
+        if idx < declared_lists.len() {
+            for decl in declared_lists[idx] {
+                let fkey = fn_key(scan.extended[idx].blood_namespace, ty, decl.blood_method)
+                let matched = scan.companion_fns.get_view(fkey) ?? {
+                    fail .InvalidDirective {
+                        message: "override `$ty.${decl.blood_method}` declared in `@java.override` has no matching companion `pub fn $ty.${decl.blood_method}(...)`",
+                    }
+                }
+                if matched.is_empty() {
+                    fail .InvalidDirective {
+                        message: "override `$ty.${decl.blood_method}` declared in `@java.override` has no matching companion `pub fn $ty.${decl.blood_method}(...)`",
+                    }
+                }
+                for j in 0..matched.len() {
+                    let ov = matched[j].clone()
+                    ov.explicit_java_sig = decl.explicit_java_sig.clone()
+                    ov.call_super = decl.call_super
+                    scan.extended[idx].overrides.push(move ov)
+                }
             }
         }
     }
@@ -813,6 +865,6 @@ priv fn walk_source_dir(mut scan: SourceScan, dir: str) needs { std.sys.Fs } fai
 pub fn SourceScan.from_dir(dir: str) -> SourceScan needs { std.sys.Fs } fails { BindgenError } {
     let scan = SourceScan.new()
     walk_source_dir(mut scan, dir)?
-    scan.finalize()
+    scan.finalize()?
     scan
 }

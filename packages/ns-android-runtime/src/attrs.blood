@@ -1,0 +1,7 @@
+namespace java
+
+/// Marks a Blood struct as subclassing a Java class or implementing a Java interface.
+pub trait extend {}
+
+/// Declares the companion methods on a `@java.extend` struct that override Java methods.
+pub trait override {}

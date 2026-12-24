@@ -1,6 +1,7 @@
 namespace hello_blood
 
-/// @java_extend("android.app.Activity")
+@java.extend("android.app.Activity")
+@java.override(on_create)
 pub struct MainActivity {}
 
 pub fn MainActivity.default() -> MainActivity {
@@ -12,7 +13,6 @@ pub fn format_tap_label(taps: u32) -> str {
     "Taps counted in Blood: $taps"
 }
 
-/// @java_override
 pub fn MainActivity.on_create(
     mut act: MainActivity,
     this: android.app.Activity,
@@ -41,13 +41,13 @@ pub fn MainActivity.on_create(
     this.set_content_view(root.as_view())?
 }
 
-/// @java_extend("android.view.View$OnClickListener")
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
 pub struct CountTaps {
     pub label: ns.android.runtime.WeakRef,
     pub taps: u32,
 }
 
-/// @java_override
 pub fn CountTaps.on_click(
     mut counter: CountTaps,
     button: android.view_.View,
