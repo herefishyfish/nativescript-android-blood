@@ -55,6 +55,17 @@ pub service Jni {
     fn call_f64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError }
     fn call_obj(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError }
 
+    fn call_nonvirtual_void(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) fails { JavaError }
+    fn call_nonvirtual_bool(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> bool fails { JavaError }
+    fn call_nonvirtual_i8(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError }
+    fn call_nonvirtual_u16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u16 fails { JavaError }
+    fn call_nonvirtual_i16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i16 fails { JavaError }
+    fn call_nonvirtual_i32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i32 fails { JavaError }
+    fn call_nonvirtual_i64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i64 fails { JavaError }
+    fn call_nonvirtual_f32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f32 fails { JavaError }
+    fn call_nonvirtual_f64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError }
+    fn call_nonvirtual_obj(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError }
+
     fn call_static_void(cls_name: str, name: str, sig: str, args: [JValue]) fails { JavaError }
     fn call_static_bool(cls_name: str, name: str, sig: str, args: [JValue]) -> bool fails { JavaError }
     fn call_static_i8(cls_name: str, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError }
@@ -354,6 +365,25 @@ priv fn resolve_static_method(env: u64, runtime_cls: u64, cls_name: str, name: s
     }
 }
 
+priv fn resolve_nonvirtual_method(env: u64, runtime_cls: u64, cls_name: str, obj: u64, name: str, sig: str) -> (u64, u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let _ = require_ref(obj, cls_name)?
+    let cls = live_find_class(env, runtime_cls, cls_name)?
+    let res: Result<u64, JavaError> = try {
+        let id = raw_get_method_id(env, cls, name, sig)?
+        check_exception(env)?
+        Result.Ok(require_ref(id, name)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    match res {
+        .Ok(id) => (cls, id),
+        .Err(e) => {
+            delete_local_quiet(env, cls)
+            fail e
+        }
+    }
+}
+
 priv fn resolve_instance_field(env: u64, runtime_cls: u64, cls_name: str, obj: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
     let _ = require_ref(obj, cls_name)?
     let cls = live_find_class(env, runtime_cls, cls_name)?
@@ -514,6 +544,127 @@ pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64): Jni needs { std.Unsafe, J
         let v = raw_call_obj_a(env_raw, obj, mid, args, SLOT_CALL_OBJECT_METHOD_A)?
         check_exception(env_raw)?
         v
+    }
+
+    fn call_nonvirtual_void(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<(), JavaError> = try {
+            raw_call_nonvirtual_void_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(())
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(_) => (), .Err(e) => fail e }
+    }
+    fn call_nonvirtual_bool(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> bool fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<bool, JavaError> = try {
+            let v = raw_call_nonvirtual_boolean_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_i8(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<i8, JavaError> = try {
+            let v = raw_call_nonvirtual_byte_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_u16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u16 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<u16, JavaError> = try {
+            let v = raw_call_nonvirtual_char_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_i16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i16 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<i16, JavaError> = try {
+            let v = raw_call_nonvirtual_short_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_i32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i32 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<i32, JavaError> = try {
+            let v = raw_call_nonvirtual_int_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_i64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i64 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<i64, JavaError> = try {
+            let v = raw_call_nonvirtual_long_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_f32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f32 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<f32, JavaError> = try {
+            let v = raw_call_nonvirtual_float_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_f64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<f64, JavaError> = try {
+            let v = raw_call_nonvirtual_double_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_nonvirtual_obj(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_nonvirtual_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_nonvirtual_object_method_a(env_raw, obj, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
     }
 
     fn call_static_void(cls_name: str, name: str, sig: str, args: [JValue]) fails { JavaError } {

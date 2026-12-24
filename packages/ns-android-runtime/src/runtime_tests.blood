@@ -4,7 +4,7 @@ priv fn release_counter(move s: std.sync.Shared<std.sync.Atomic<i64>>) {
     std.sync.Shared.release_atomic(move s)
 }
 
-layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr: std.sync.Shared<std.sync.Atomic<i64>>, move frames: std.sync.Shared<std.sync.Atomic<i64>>): Jni {
+layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr: std.sync.Shared<std.sync.Atomic<i64>>, move frames: std.sync.Shared<std.sync.Atomic<i64>>, sdk: i32): Jni {
     defer release_counter(move thrown)
     defer release_counter(move last_ptr)
     defer release_counter(move frames)
@@ -25,6 +25,17 @@ layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr:
     fn call_f32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 3.5f32 }
     fn call_f64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { -2.25f64 }
     fn call_obj(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 303u64 }
+
+    fn call_nonvirtual_void(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
+    fn call_nonvirtual_bool(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { true }
+    fn call_nonvirtual_i8(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { -8i8 }
+    fn call_nonvirtual_u16(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 0x03BCu16 }
+    fn call_nonvirtual_i16(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { -2345i16 }
+    fn call_nonvirtual_i32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 73i32 }
+    fn call_nonvirtual_i64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 9876543210987i64 }
+    fn call_nonvirtual_f32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 4.5f32 }
+    fn call_nonvirtual_f64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { -6.25f64 }
+    fn call_nonvirtual_obj(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 304u64 }
 
     fn call_static_void(_cls_name: str, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
     fn call_static_bool(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { false }
@@ -61,7 +72,9 @@ layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr:
     fn get_static_field_i8(_cls_name: str, _name: str, _sig: str) -> i8 fails { JavaError } { 2i8 }
     fn get_static_field_u16(_cls_name: str, _name: str, _sig: str) -> u16 fails { JavaError } { 67u16 }
     fn get_static_field_i16(_cls_name: str, _name: str, _sig: str) -> i16 fails { JavaError } { 3i16 }
-    fn get_static_field_i32(_cls_name: str, _name: str, _sig: str) -> i32 fails { JavaError } { 4i32 }
+    fn get_static_field_i32(cls_name: str, name: str, sig: str) -> i32 fails { JavaError } {
+        if cls_name == "android/os/Build$$VERSION" && name == "SDK_INT" && sig == "I" { sdk } else { 4i32 }
+    }
     fn get_static_field_i64(_cls_name: str, _name: str, _sig: str) -> i64 fails { JavaError } { 5i64 }
     fn get_static_field_f32(_cls_name: str, _name: str, _sig: str) -> f32 fails { JavaError } { 1.5f32 }
     fn get_static_field_f64(_cls_name: str, _name: str, _sig: str) -> f64 fails { JavaError } { 2.5f64 }
@@ -195,6 +208,17 @@ test "jni vtable slot constants match NDK 27.3.13750724" {
     assert SLOT_CALL_DOUBLE_METHOD_A == 60u64
     assert SLOT_CALL_VOID_METHOD_A == 63u64
 
+    assert SLOT_CALL_NONVIRTUAL_OBJECT_METHOD_A == 66u64
+    assert SLOT_CALL_NONVIRTUAL_BOOLEAN_METHOD_A == 69u64
+    assert SLOT_CALL_NONVIRTUAL_BYTE_METHOD_A == 72u64
+    assert SLOT_CALL_NONVIRTUAL_CHAR_METHOD_A == 75u64
+    assert SLOT_CALL_NONVIRTUAL_SHORT_METHOD_A == 78u64
+    assert SLOT_CALL_NONVIRTUAL_INT_METHOD_A == 81u64
+    assert SLOT_CALL_NONVIRTUAL_LONG_METHOD_A == 84u64
+    assert SLOT_CALL_NONVIRTUAL_FLOAT_METHOD_A == 87u64
+    assert SLOT_CALL_NONVIRTUAL_DOUBLE_METHOD_A == 90u64
+    assert SLOT_CALL_NONVIRTUAL_VOID_METHOD_A == 93u64
+
     assert SLOT_GET_FIELD_ID == 94u64
     assert SLOT_GET_OBJECT_FIELD == 95u64
     assert SLOT_GET_DOUBLE_FIELD == 103u64
@@ -231,7 +255,7 @@ test "mock jni handles refs errors boxing and entry points" {
     defer std.sync.Shared.release_atomic(move last_ptr)
     defer std.sync.Shared.release_atomic(move frames)
 
-    provide { MockJni(move thrown_m, move last_ptr_m, move frames_m) } {
+    provide { MockJni(move thrown_m, move last_ptr_m, move frames_m, 35i32) } {
         let obj = JavaObject.from_raw(55u64)
         assert !obj.is_null()
         assert obj.as_raw() == 55u64
@@ -278,5 +302,90 @@ test "mock jni handles refs errors boxing and entry points" {
         enter_void(16i32) { .Err(JavaError.Message { message: "boom" }) }
         assert std.sync.Shared.with(frames) { a => a.load(.Relaxed) } == 3i64
         assert std.sync.Shared.with(thrown) { a => a.load(.Relaxed) } == 1i64
+    }
+}
+
+test "mock jni call_nonvirtual operations" {
+    let thrown = std.sync.Shared.new_atomic(0i64)
+    let thrown_m = std.sync.Shared.share(thrown)
+    let last_ptr = std.sync.Shared.new_atomic(0i64)
+    let last_ptr_m = std.sync.Shared.share(last_ptr)
+    let frames = std.sync.Shared.new_atomic(0i64)
+    let frames_m = std.sync.Shared.share(frames)
+    defer std.sync.Shared.release_atomic(move thrown)
+    defer std.sync.Shared.release_atomic(move last_ptr)
+    defer std.sync.Shared.release_atomic(move frames)
+
+    provide { MockJni(move thrown_m, move last_ptr_m, move frames_m, 35i32) } {
+        Jni.call_nonvirtual_void("a/Base", 1u64, "m", "()V", [])?
+        assert Jni.call_nonvirtual_bool("a/Base", 1u64, "m", "()Z", [])? == true
+        assert Jni.call_nonvirtual_i8("a/Base", 1u64, "m", "()B", [])? == -8i8
+        assert Jni.call_nonvirtual_u16("a/Base", 1u64, "m", "()C", [])? == 0x03BCu16
+        assert Jni.call_nonvirtual_i16("a/Base", 1u64, "m", "()S", [])? == -2345i16
+        assert Jni.call_nonvirtual_i32("a/Base", 1u64, "m", "()I", [])? == 73i32
+        assert Jni.call_nonvirtual_i64("a/Base", 1u64, "m", "()J", [])? == 9876543210987i64
+        assert Jni.call_nonvirtual_f32("a/Base", 1u64, "m", "()F", [])?.to_bits() == (4.5f32).to_bits()
+        assert Jni.call_nonvirtual_f64("a/Base", 1u64, "m", "()D", [])?.to_bits() == (-6.25f64).to_bits()
+        assert Jni.call_nonvirtual_obj("a/Base", 1u64, "m", "()Ljava/lang/Object;", [])? == 304u64
+    }
+}
+
+test "android api level gates reject older SDK and pass newer SDK" {
+    let thrown_lo = std.sync.Shared.new_atomic(0i64)
+    let thrown_lo_m = std.sync.Shared.share(thrown_lo)
+    let last_lo = std.sync.Shared.new_atomic(0i64)
+    let last_lo_m = std.sync.Shared.share(last_lo)
+    let frames_lo = std.sync.Shared.new_atomic(0i64)
+    let frames_lo_m = std.sync.Shared.share(frames_lo)
+    defer std.sync.Shared.release_atomic(move thrown_lo)
+    defer std.sync.Shared.release_atomic(move last_lo)
+    defer std.sync.Shared.release_atomic(move frames_lo)
+
+    provide { MockJni(move thrown_lo_m, move last_lo_m, move frames_lo_m, 28i32) } {
+        let err33 = try {
+            let lv = provide { android.api.Check33 } { android.api.Api33.level() }
+            android.api.ApiUnavailable { required: -1i32, actual: lv }
+        } catch {
+            android.api.ApiUnavailable { required, actual } => android.api.ApiUnavailable { required, actual },
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => android.api.ApiUnavailable { required: -2i32, actual: -2i32 },
+        }
+        assert err33 == android.api.ApiUnavailable { required: 33i32, actual: 28i32 }
+
+        let err29 = try {
+            let lv = provide { android.api.Check29 } { android.api.Api29.level() }
+            android.api.ApiUnavailable { required: -1i32, actual: lv }
+        } catch {
+            android.api.ApiUnavailable { required, actual } => android.api.ApiUnavailable { required, actual },
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => android.api.ApiUnavailable { required: -2i32, actual: -2i32 },
+        }
+        assert err29 == android.api.ApiUnavailable { required: 29i32, actual: 28i32 }
+
+        let err35 = try {
+            let lv = provide { android.api.Check35 } { android.api.Api35.level() }
+            android.api.ApiUnavailable { required: -1i32, actual: lv }
+        } catch {
+            android.api.ApiUnavailable { required, actual } => android.api.ApiUnavailable { required, actual },
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => android.api.ApiUnavailable { required: -2i32, actual: -2i32 },
+        }
+        assert err35 == android.api.ApiUnavailable { required: 35i32, actual: 28i32 }
+    }
+
+    let thrown_hi = std.sync.Shared.new_atomic(0i64)
+    let thrown_hi_m = std.sync.Shared.share(thrown_hi)
+    let last_hi = std.sync.Shared.new_atomic(0i64)
+    let last_hi_m = std.sync.Shared.share(last_hi)
+    let frames_hi = std.sync.Shared.new_atomic(0i64)
+    let frames_hi_m = std.sync.Shared.share(frames_hi)
+    defer std.sync.Shared.release_atomic(move thrown_hi)
+    defer std.sync.Shared.release_atomic(move last_hi)
+    defer std.sync.Shared.release_atomic(move frames_hi)
+
+    provide { MockJni(move thrown_hi_m, move last_hi_m, move frames_hi_m, 35i32) } {
+        let lv33 = provide { android.api.Check33 } { android.api.Api33.level() }
+        assert lv33 == 35i32
+        let lv29 = provide { android.api.Check29 } { android.api.Api29.level() }
+        assert lv29 == 35i32
+        let lv35 = provide { android.api.Check35 } { android.api.Api35.level() }
+        assert lv35 == 35i32
     }
 }

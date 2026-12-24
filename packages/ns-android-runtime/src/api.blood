@@ -1,0 +1,70 @@
+namespace android.api
+
+/// Error raised when the runtime Android SDK level is below a required API gate.
+@derive(Copy, Eq, Show)
+pub struct ApiUnavailable {
+    pub required: i32,
+    pub actual: i32,
+}
+
+/// Reads `android.os.Build.VERSION.SDK_INT` from the active `Jni` layer.
+pub fn sdk_int() -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ns.android.runtime.Jni.get_static_field_i32("android/os/Build$$VERSION", "SDK_INT", "I")?
+}
+
+/// Fails with [[ApiUnavailable]] if the runtime SDK level is lower than `min_api`.
+pub fn require_api(min_api: i32) -> i32 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual = sdk_int()?
+    if actual < min_api {
+        fail ApiUnavailable { required: min_api, actual }
+    }
+    actual
+}
+
+pub service Api29 { fn level() -> i32 }
+pub layer Check29: Api29 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(29i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api30 { fn level() -> i32 }
+pub layer Check30: Api30 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(30i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api31 { fn level() -> i32 }
+pub layer Check31: Api31 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(31i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api32 { fn level() -> i32 }
+pub layer Check32: Api32 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(32i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api33 { fn level() -> i32 }
+pub layer Check33: Api33 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(33i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api34 { fn level() -> i32 }
+pub layer Check34: Api34 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(34i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api35 { fn level() -> i32 }
+pub layer Check35: Api35 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(35i32)?
+    fn level() -> i32 { actual }
+}
+
+pub service Api36 { fn level() -> i32 }
+pub layer Check36: Api36 needs { ns.android.runtime.Jni } fails { ApiUnavailable, ns.android.runtime.JavaError } {
+    let actual: i32 = require_api(36i32)?
+    fn level() -> i32 { actual }
+}

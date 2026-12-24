@@ -39,6 +39,17 @@ pub const SLOT_CALL_FLOAT_METHOD_A: u64 = 57
 pub const SLOT_CALL_DOUBLE_METHOD_A: u64 = 60
 pub const SLOT_CALL_VOID_METHOD_A: u64 = 63
 
+pub const SLOT_CALL_NONVIRTUAL_OBJECT_METHOD_A: u64 = 66
+pub const SLOT_CALL_NONVIRTUAL_BOOLEAN_METHOD_A: u64 = 69
+pub const SLOT_CALL_NONVIRTUAL_BYTE_METHOD_A: u64 = 72
+pub const SLOT_CALL_NONVIRTUAL_CHAR_METHOD_A: u64 = 75
+pub const SLOT_CALL_NONVIRTUAL_SHORT_METHOD_A: u64 = 78
+pub const SLOT_CALL_NONVIRTUAL_INT_METHOD_A: u64 = 81
+pub const SLOT_CALL_NONVIRTUAL_LONG_METHOD_A: u64 = 84
+pub const SLOT_CALL_NONVIRTUAL_FLOAT_METHOD_A: u64 = 87
+pub const SLOT_CALL_NONVIRTUAL_DOUBLE_METHOD_A: u64 = 90
+pub const SLOT_CALL_NONVIRTUAL_VOID_METHOD_A: u64 = 93
+
 pub const SLOT_GET_FIELD_ID: u64 = 94
 pub const SLOT_GET_OBJECT_FIELD: u64 = 95
 pub const SLOT_GET_BOOLEAN_FIELD: u64 = 96
@@ -152,6 +163,17 @@ pub shareable extern service JniCall {
     @indirect priv fn f32_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> f32
     @indirect priv fn f64_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> f64
     @indirect priv fn v_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>)
+
+    @indirect priv fn u64_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> u64
+    @indirect priv fn u8_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> u8
+    @indirect priv fn i8_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> i8
+    @indirect priv fn u16_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> u16
+    @indirect priv fn i16_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> i16
+    @indirect priv fn i32_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> i32
+    @indirect priv fn i64_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> i64
+    @indirect priv fn f32_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> f32
+    @indirect priv fn f64_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>) -> f64
+    @indirect priv fn v_call_nv_a(fp: u64, env: u64, obj: u64, cls: u64, mid: u64, @ptr args: Option<[JValue]>)
 
     @indirect priv fn u64_field(fp: u64, env: u64, target: u64, fid: u64) -> u64
     @indirect priv fn u8_field(fp: u64, env: u64, target: u64, fid: u64) -> u8
@@ -452,6 +474,66 @@ priv fn raw_call_void_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u
     let fp = vtable_slot(env, slot)?
     let ap = args_opt(args)
     JniCall.v_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_object_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_OBJECT_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.u64_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_boolean_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_BOOLEAN_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.u8_call_nv_a(fp, env, obj, cls, mid, ap) != JNI_FALSE
+}
+
+priv fn raw_call_nonvirtual_byte_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> i8 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_BYTE_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.i8_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_char_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> u16 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_CHAR_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.u16_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_short_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> i16 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_SHORT_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.i16_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_int_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_INT_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.i32_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_long_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> i64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_LONG_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.i64_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_float_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> f32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_FLOAT_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.f32_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_double_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) -> f64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_DOUBLE_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.f64_call_nv_a(fp, env, obj, cls, mid, ap)
+}
+
+priv fn raw_call_nonvirtual_void_method_a(env: u64, obj: u64, cls: u64, mid: u64, args: [JValue]) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_CALL_NONVIRTUAL_VOID_METHOD_A)?
+    let ap = args_opt(args)
+    JniCall.v_call_nv_a(fp, env, obj, cls, mid, ap)
 }
 
 priv fn raw_get_obj_field(env: u64, target: u64, fid: u64, slot: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
