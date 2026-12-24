@@ -325,6 +325,11 @@ test "override resolution disambiguates overloads and handles non-void returns" 
         assert dial.methods[1].native_name == "n1"
         assert out.dispatch_blood.contains("@export(\"Java_com_tns_gen_android_view_View_1Dial_n0\")\npub fn ns_cb_2_n0(env: u64, cls: u64, ptr: i64, cache_ptr: i64, p_0: u64) -> u8")
         assert out.dispatch_blood.contains("ns.android.runtime.enter_bool(64i32, || -> Result<bool, ns.android.runtime.JavaError>")
+        let dial_cb_start = std.text.find(out.dispatch_blood, "pub fn ns_cb_2_n0(")?
+        let dial_cb_end = std.text.find(out.dispatch_blood, "pub fn ns_cb_2_n1(")?
+        let dial_cb: view str = out.dispatch_blood[dial_cb_start..dial_cb_end]
+        assert dial_cb.contains("let ret_val = Dial.on_touch_event(mut v, a_0)")
+        assert !dial_cb.contains("let res: Result<")
         assert out.dispatch_blood.contains("@export(\"Java_com_tns_gen_android_view_View_1Dial_n1\")\npub fn ns_cb_2_n1(env: u64, cls: u64, ptr: i64, cache_ptr: i64, p_0: i32, p_1: i32, p_2: i32, p_3: i32)")
         assert out.dispatch_blood.contains("pub fn MyGroup.super_add_view(this: android.view_.ViewGroup, a0: android.view_.View, a1: i32)")
         assert out.dispatch_blood.contains("pub fn MyGroup.super_add_view_view_layout_params(this: android.view_.ViewGroup, a0: android.view_.View, a1: android.view_.ViewGroup_LayoutParams)")
@@ -392,7 +397,19 @@ test "release cleans ref fields automatically and invokes optional on_release ho
         assert pos_g < pos_ow
         assert pos_ow < pos_og
         assert d.contains("Plain.on_release(v)")
+        assert d.contains("priv struct NsInstanceSlot")
+        assert d.contains("priv fn ns_share_slot(")
+        assert d.contains("priv fn ns_checkout_slot(")
+        assert d.contains("priv fn ns_checkin_slot(")
+        assert d.contains("priv fn ns_attach_this_weak(")
+        assert d.contains("priv fn ns_cleanup_instance(")
         assert d.contains("std.hot.box_retire(move lease)")
+        assert d.contains("st.released = true")
+        assert d.contains("is .Some(dead) {\n                                    ns_cleanup_instance(move dead)")
+        // Both Holder.on_click and Plain.on_create are infallible (no `fails` clause).
+        let cb_start = std.text.find(d, "pub fn ns_cb_0_n0(")?
+        let cb_slice: view str = d[cb_start..d.len()]
+        assert !cb_slice.contains("let res: Result<")
     }
 }
 

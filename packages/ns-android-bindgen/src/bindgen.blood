@@ -1267,19 +1267,19 @@ priv fn emit_direct_param(
 ) {
     match jty {
         .Primitive(.Boolean) => {
-            out.push("                                let a_$idx = p_$idx != 0u8\n")
+            out.push("                        let a_$idx = p_$idx != 0u8\n")
         }
         .Primitive(_) => {
-            out.push("                                let a_$idx = p_$idx\n")
+            out.push("                        let a_$idx = p_$idx\n")
         }
         .Class { jni_name, .. } => {
             let what_lit = blood_str_literal(p.name)
             if jni_name == "java/lang/String" {
                 if p.is_option {
-                    out.push("                                let a_$idx: Option<str> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.Jni.read_string(p_$idx)?) }\n")
+                    out.push("                        let a_$idx: Option<str> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.Jni.read_string(p_$idx)?) }\n")
                 } else {
-                    out.push("                                if p_$idx == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: $what_lit } }\n")
-                    out.push("                                let a_$idx = ns.android.runtime.Jni.read_string(p_$idx)?\n")
+                    out.push("                        if p_$idx == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: $what_lit } }\n")
+                    out.push("                        let a_$idx = ns.android.runtime.Jni.read_string(p_$idx)?\n")
                 }
             } else if jni_name == "java/lang/CharSequence" {
                 let want_str = simple_blood_type(p.type_str) == "str"
@@ -1287,43 +1287,82 @@ priv fn emit_direct_param(
                     let obj_cslot = alloc.class_slot("java/lang/Object")
                     let to_str_mslot = alloc.member_slot()
                     if p.is_option {
-                        out.push("                                let a_$idx: Option<str> = if p_$idx == 0u64 { .None } else {\n")
-                        out.push("                                    let sraw_$idx = ns.android.runtime.Jni.call_obj(${obj_cslot}u64, ${to_str_mslot}u64, \"java/lang/Object\", p_$idx, \"toString\", \"()Ljava/lang/String;\", [])?\n")
-                        out.push("                                    .Some(ns.android.runtime.Jni.read_string(sraw_$idx)?)\n")
-                        out.push("                                }\n")
+                        out.push("                        let a_$idx: Option<str> = if p_$idx == 0u64 { .None } else {\n")
+                        out.push("                            let sraw_$idx = ns.android.runtime.Jni.call_obj(${obj_cslot}u64, ${to_str_mslot}u64, \"java/lang/Object\", p_$idx, \"toString\", \"()Ljava/lang/String;\", [])?\n")
+                        out.push("                            .Some(ns.android.runtime.Jni.read_string(sraw_$idx)?)\n")
+                        out.push("                        }\n")
                     } else {
-                        out.push("                                let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
-                        out.push("                                let sraw_$idx = ns.android.runtime.Jni.call_obj(${obj_cslot}u64, ${to_str_mslot}u64, \"java/lang/Object\", req_$idx, \"toString\", \"()Ljava/lang/String;\", [])?\n")
-                        out.push("                                let a_$idx = ns.android.runtime.Jni.read_string(sraw_$idx)?\n")
+                        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+                        out.push("                        let sraw_$idx = ns.android.runtime.Jni.call_obj(${obj_cslot}u64, ${to_str_mslot}u64, \"java/lang/Object\", req_$idx, \"toString\", \"()Ljava/lang/String;\", [])?\n")
+                        out.push("                        let a_$idx = ns.android.runtime.Jni.read_string(sraw_$idx)?\n")
                     }
                 } else if p.is_option {
-                    out.push("                                let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
+                    out.push("                        let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
                 } else {
-                    out.push("                                let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
+                    out.push("                        let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
                 }
             } else if jni_name == "java/lang/Object" {
                 if p.is_option {
-                    out.push("                                let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
+                    out.push("                        let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
                 } else {
-                    out.push("                                let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
+                    out.push("                        let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
                 }
             } else {
                 let bp = full_blood_path(jni_name)
                 if p.is_option {
-                    out.push("                                let a_$idx: Option<$bp> = if p_$idx == 0u64 { .None } else { .Some($bp.from_raw(p_$idx)) }\n")
+                    out.push("                        let a_$idx: Option<$bp> = if p_$idx == 0u64 { .None } else { .Some($bp.from_raw(p_$idx)) }\n")
                 } else {
-                    out.push("                                let a_$idx = $bp.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
+                    out.push("                        let a_$idx = $bp.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
                 }
             }
         }
         .Array { .. } | .Unknown => {
             let what_lit = blood_str_literal(p.name)
             if p.is_option {
-                out.push("                                let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
+                out.push("                        let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
             } else {
-                out.push("                                let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
+                out.push("                        let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
             }
         }
+    }
+}
+
+priv fn override_call_ret_type(rov: ResolvedOverride) -> str {
+    match rov.ret_java {
+        .None => "()",
+        .Some(rty) => {
+            let base_ret = blood_ret_type(rty)
+            if rov.spec.ret_is_option && !(rty is .Primitive(_)) {
+                "Option<$base_ret>"
+            } else {
+                base_ret
+            }
+        }
+    }
+}
+
+priv fn emit_ret_to_jni(mut out: str, rov: ResolvedOverride, indent: str) {
+    match rov.ret_java {
+        .None => (),
+        .Some(rty) => match rty {
+            .Primitive(_) => {
+                out.push("${indent}ret_val\n")
+            }
+            .Class { jni_name, .. } if jni_name == "java/lang/String" => {
+                if rov.spec.ret_is_option {
+                    out.push("${indent}match ret_val { .Some(s) => ns.android.runtime.Jni.new_string(s)?, .None => 0u64 }\n")
+                } else {
+                    out.push("${indent}ns.android.runtime.Jni.new_string(ret_val)?\n")
+                }
+            }
+            _ => {
+                if rov.spec.ret_is_option {
+                    out.push("${indent}match ret_val { .Some(o) => o.raw, .None => 0u64 }\n")
+                } else {
+                    out.push("${indent}ret_val.raw\n")
+                }
+            }
+        },
     }
 }
 
@@ -1350,6 +1389,7 @@ priv fn emit_direct_callback(
     }
     let enter_fn = jni_enter_fn(rov.ret_java)
     let inner_ret = jni_enter_inner_ret(rov.ret_java)
+    let call_ret_ty = override_call_ret_type(rov)
 
     out.push("@export(\"$export_sym\")\n")
     out.push("pub fn ns_cb_${rc.type_id}_${rov.method.native_name}(${std.text.join(params, ", ")})$ret_clause {\n")
@@ -1363,12 +1403,20 @@ priv fn emit_direct_callback(
     out.push("            provide { ns.android.runtime.LiveJni(env, cls, cache) } {\n")
     out.push("                ns.android.runtime.$enter_fn(64i32, || -> Result<$inner_ret, ns.android.runtime.JavaError> {\n")
     out.push("                    try {\n")
-    out.push("                        match move std.hot.try_box_lease(ptr.to_u64(), NS_INSTANCE_KEY) {\n")
-    out.push("                            .Claimed { value } => {\n")
-    out.push("                                let (lease, instance) = move value\n")
-    out.push("                                match move instance {\n")
-    out.push("                                    .${rc.spec.blood_type} { value: v, this_weak: w } => {\n")
-    out.push("                                        let res: Result<$inner_ret, ns.android.runtime.JavaError> = try {\n")
+    out.push("                        let slot = match move ns_share_slot(ptr.to_u64()) {\n")
+    out.push("                            .Some(s) => s\n")
+    out.push("                            .None => fail ns.android.runtime.JavaError.Message { message: \"invalid proxy handle\" }\n")
+    out.push("                        }\n")
+    out.push("                        defer std.sync.Shared.release_mutex(move slot)\n")
+    for i in 0..rov.params_java.len() {
+        emit_direct_param(mut out, i, rov.params_java[i], rov.spec.params[i], mut alloc)
+    }
+    out.push("                        let instance = match move ns_checkout_slot(slot) {\n")
+    out.push("                            .Some(inst) => inst\n")
+    out.push("                            .None => fail ns.android.runtime.JavaError.Message { message: \"invalid or busy proxy handle\" }\n")
+    out.push("                        }\n")
+    out.push("                        match move instance {\n")
+    out.push("                            .${rc.spec.blood_type} { value: v, this_weak: w } => {\n")
 
     let call_args: Vec<str> = []
     if rov.spec.self_is_mut {
@@ -1378,65 +1426,71 @@ priv fn emit_direct_callback(
     }
     if rov.spec.has_this {
         let base_path = full_blood_path(rc.base_jni)
-        out.push("                                            let this_raw = match ns.android.runtime.Jni.upgrade_weak_ref(w)? {\n")
-        out.push("                                                .Some(r) => r\n")
-        out.push("                                                .None => fail ns.android.runtime.JavaError.NullRef { what: \"this\" }\n")
-        out.push("                                            }\n")
-        out.push("                                            let this_obj = $base_path.from_raw(this_raw)\n")
+        out.push("                                let this_res: Result<$base_path, ns.android.runtime.JavaError> = try {\n")
+        out.push("                                    let this_raw = match ns.android.runtime.Jni.upgrade_weak_ref(w)? {\n")
+        out.push("                                        .Some(r) => r\n")
+        out.push("                                        .None => fail ns.android.runtime.JavaError.NullRef { what: \"this\" }\n")
+        out.push("                                    }\n")
+        out.push("                                    $base_path.from_raw(this_raw)\n")
+        out.push("                                }\n")
+        out.push("                                let this_obj = match this_res {\n")
+        out.push("                                    .Ok(o) => o\n")
+        out.push("                                    .Err(e) => {\n")
+        out.push("                                        if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
+        out.push("                                            ns_cleanup_instance(move dead)\n")
+        out.push("                                        }\n")
+        out.push("                                        fail e\n")
+        out.push("                                    }\n")
+        out.push("                                }\n")
         call_args.push("this_obj")
     }
     for i in 0..rov.params_java.len() {
-        emit_direct_param(mut out, i, rov.params_java[i], rov.spec.params[i], mut alloc)
         call_args.push("a_$i")
     }
     let ty_path = qual_ext_type(app_ns, rc.spec)
     let q_suffix = if rov.spec.has_fails { "?" } else { "" }
     let call = "$ty_path.${rov.spec.blood_method}(${std.text.join(call_args, ", ")})$q_suffix"
 
-    match rov.ret_java {
-        .None => {
-            out.push("                                            $call\n")
+    if rov.spec.has_fails {
+        out.push("                                let res: Result<$call_ret_ty, ns.android.runtime.JavaError> = try {\n")
+        out.push("                                    $call\n")
+        out.push("                                }\n")
+        out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
+        out.push("                                    ns_cleanup_instance(move dead)\n")
+        out.push("                                }\n")
+        match rov.ret_java {
+            .None => out.push("                                match res { .Ok(_) => (), .Err(e) => fail e }\n"),
+            .Some(_) => {
+                out.push("                                let ret_val = match res { .Ok(val) => val, .Err(e) => fail e }\n")
+                emit_ret_to_jni(mut out, rov, "                                ")
+            }
         }
-        .Some(rty) => match rty {
-            .Primitive(_) => {
-                out.push("                                            $call\n")
+    } else {
+        match rov.ret_java {
+            .None => {
+                out.push("                                $call\n")
+                out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
+                out.push("                                    ns_cleanup_instance(move dead)\n")
+                out.push("                                }\n")
             }
-            .Class { jni_name, .. } if jni_name == "java/lang/String" => {
-                out.push("                                            let ret_val = $call\n")
-                if rov.spec.ret_is_option {
-                    out.push("                                            match ret_val { .Some(s) => ns.android.runtime.Jni.new_string(s)?, .None => 0u64 }\n")
-                } else {
-                    out.push("                                            ns.android.runtime.Jni.new_string(ret_val)?\n")
-                }
+            .Some(_) => {
+                out.push("                                let ret_val = $call\n")
+                out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
+                out.push("                                    ns_cleanup_instance(move dead)\n")
+                out.push("                                }\n")
+                emit_ret_to_jni(mut out, rov, "                                ")
             }
-            _ => {
-                out.push("                                            let ret_val = $call\n")
-                if rov.spec.ret_is_option {
-                    out.push("                                            match ret_val { .Some(o) => o.raw, .None => 0u64 }\n")
-                } else {
-                    out.push("                                            ret_val.raw\n")
-                }
-            }
-        },
+        }
     }
-
-    out.push("                                        }\n")
-    out.push("                                        std.hot.box_restore(move lease, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w })\n")
-    match rov.ret_java {
-        .None => out.push("                                        match res { .Ok(_) => (), .Err(e) => fail e }\n"),
-        .Some(_) => out.push("                                        match res { .Ok(ret_val) => ret_val, .Err(e) => fail e }\n"),
-    }
-    out.push("                                    }\n")
-    if !single_class {
-        out.push("                                    other => {\n")
-        out.push("                                        std.hot.box_restore(move lease, move other)\n")
-        out.push("                                        fail ns.android.runtime.JavaError.Message { message: \"proxy handle type mismatch\" }\n")
-        out.push("                                    }\n")
-    }
-    out.push("                                }\n")
     out.push("                            }\n")
-    out.push("                            .Invalid => fail ns.android.runtime.JavaError.Message { message: \"invalid proxy handle\" }\n")
-    out.push("                            .Busy => fail ns.android.runtime.JavaError.Message { message: \"proxy handle is busy\" }\n")
+    if !single_class {
+        out.push("                            other => {\n")
+        out.push("                                if ns_checkin_slot(slot, move other) is .Some(dead) {\n")
+        out.push("                                    ns_cleanup_instance(move dead)\n")
+        out.push("                                }\n")
+        out.push("                                fail ns.android.runtime.JavaError.Message { message: \"proxy handle type mismatch\" }\n")
+        out.push("                            }\n")
+    }
     out.push("                        }\n")
     out.push("                    }\n")
     out.push("                })\n")
@@ -1671,7 +1725,121 @@ priv fn emit_dispatch(
         out.push("    ${rc.spec.blood_type} { value: $qtype, this_weak: ns.android.runtime.WeakRef },\n")
     }
     out.push("}\n\n")
-    out.push("priv const NS_INSTANCE_KEY: std.hot.BoxKey<NsProxyInstance> = std.hot.box_key<NsProxyInstance>()\n\n")
+    out.push("priv struct NsInstanceSlot {\n")
+    out.push("    inner: Option<NsProxyInstance>,\n")
+    out.push("    released: bool,\n")
+    out.push("}\n\n")
+    out.push("priv const NS_INSTANCE_KEY: std.hot.BoxKey<std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>> =\n")
+    out.push("    std.hot.box_key<std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>>()\n\n")
+    out.push("priv fn ns_share_slot(handle: u64) -> Option<std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>> {\n")
+    out.push("    if handle == 0u64 { return .None }\n")
+    out.push("    loop (spins: u64 = 0u64) {\n")
+    out.push("        match move std.hot.try_box_lease(handle, NS_INSTANCE_KEY) {\n")
+    out.push("            .Claimed { value } => {\n")
+    out.push("                let (lease, s) = move value\n")
+    out.push("                let cloned = std.sync.Shared.share(s)\n")
+    out.push("                std.hot.box_restore(move lease, move s)\n")
+    out.push("                break .Some(move cloned)\n")
+    out.push("            }\n")
+    out.push("            .Invalid => break .None\n")
+    out.push("            .Busy => {\n")
+    out.push("                let _ = std.u64.black_box(spins)\n")
+    out.push("                continue(spins + 1u64)\n")
+    out.push("            }\n")
+    out.push("        }\n")
+    out.push("    }\n")
+    out.push("}\n\n")
+    out.push("priv fn ns_retire_slot(handle: u64) -> Option<std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>> {\n")
+    out.push("    if handle == 0u64 { return .None }\n")
+    out.push("    loop (spins: u64 = 0u64) {\n")
+    out.push("        match move std.hot.try_box_lease(handle, NS_INSTANCE_KEY) {\n")
+    out.push("            .Claimed { value } => {\n")
+    out.push("                let (lease, s) = move value\n")
+    out.push("                std.hot.box_retire(move lease)\n")
+    out.push("                break .Some(move s)\n")
+    out.push("            }\n")
+    out.push("            .Invalid => break .None\n")
+    out.push("            .Busy => {\n")
+    out.push("                let _ = std.u64.black_box(spins)\n")
+    out.push("                continue(spins + 1u64)\n")
+    out.push("            }\n")
+    out.push("        }\n")
+    out.push("    }\n")
+    out.push("}\n\n")
+    out.push("priv fn ns_checkout_slot(slot: view std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>) -> Option<NsProxyInstance> {\n")
+    out.push("    std.sync.Shared.with_mutex(slot) { st =>\n")
+    out.push("        if st.released {\n")
+    out.push("            .None\n")
+    out.push("        } else {\n")
+    out.push("            std.mem.replace<Option<NsProxyInstance>>(mut st.inner, .None)\n")
+    out.push("        }\n")
+    out.push("    }\n")
+    out.push("}\n\n")
+    out.push("priv fn ns_checkin_slot(slot: view std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>, move inst: NsProxyInstance) -> Option<NsProxyInstance> {\n")
+    out.push("    std.sync.Shared.with_mutex(slot) { st =>\n")
+    out.push("        if st.released {\n")
+    out.push("            .Some(move inst)\n")
+    out.push("        } else {\n")
+    out.push("            st.inner = .Some(move inst)\n")
+    out.push("            .None\n")
+    out.push("        }\n")
+    out.push("    }\n")
+    out.push("}\n\n")
+    out.push("priv fn ns_drain_slot(slot: view std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>) -> Option<NsProxyInstance> {\n")
+    out.push("    std.sync.Shared.with_mutex(slot) { st =>\n")
+    out.push("        st.released = true\n")
+    out.push("        std.mem.replace<Option<NsProxyInstance>>(mut st.inner, .None)\n")
+    out.push("    }\n")
+    out.push("}\n\n")
+    out.push("priv fn ns_attach_this_weak(slot: view std.sync.Shared<std.sync.Mutex<NsInstanceSlot>>, new_w: ns.android.runtime.WeakRef) -> bool {\n")
+    out.push("    std.sync.Shared.with_mutex(slot) { st =>\n")
+    out.push("        if st.released {\n")
+    out.push("            false\n")
+    out.push("        } else {\n")
+    out.push("            match move std.mem.replace<Option<NsProxyInstance>>(mut st.inner, .None) {\n")
+    out.push("                .Some(instance) => {\n")
+    out.push("                    let updated = match move instance {\n")
+    for rc in resolved {
+        out.push("                        .${rc.spec.blood_type} { value: v, .. } => NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: new_w },\n")
+    }
+    out.push("                    }\n")
+    out.push("                    st.inner = .Some(move updated)\n")
+    out.push("                    true\n")
+    out.push("                }\n")
+    out.push("                .None => false\n")
+    out.push("            }\n")
+    out.push("        }\n")
+    out.push("    }\n")
+    out.push("}\n\n")
+    out.push("priv fn ns_cleanup_instance(move instance: NsProxyInstance) needs { ns.android.runtime.Jni } {\n")
+    out.push("    match move instance {\n")
+    for rc in resolved {
+        let qtype = qual_ext_type(app_ns, rc.spec)
+        let needs_value = rc.spec.has_on_release || !rc.spec.ref_fields.is_empty()
+        if needs_value {
+            out.push("        .${rc.spec.blood_type} { value: v, this_weak: w } => {\n")
+            if rc.spec.has_on_release {
+                let rel_arg = if rc.spec.on_release_mut { "mut v" } else { "v" }
+                out.push("            $qtype.on_release($rel_arg)\n")
+            }
+            for rf in rc.spec.ref_fields {
+                match rf.kind {
+                    .Weak => out.push("            ns.android.runtime.Jni.delete_weak_ref(v.${rf.name})\n"),
+                    .Global => out.push("            ns.android.runtime.Jni.delete_global_ref(v.${rf.name})\n"),
+                    .OptionWeak => out.push("            if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_weak_ref(r) }\n"),
+                    .OptionGlobal => out.push("            if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_global_ref(r) }\n"),
+                }
+            }
+            out.push("            ns.android.runtime.Jni.delete_weak_ref(w)\n")
+            out.push("        }\n")
+        } else {
+            out.push("        .${rc.spec.blood_type} { this_weak: w, .. } => {\n")
+            out.push("            ns.android.runtime.Jni.delete_weak_ref(w)\n")
+            out.push("        }\n")
+        }
+    }
+    out.push("    }\n")
+    out.push("}\n\n")
 
     for rc in resolved {
         if !rc.has_no_arg_ctor {
@@ -1683,12 +1851,20 @@ priv fn emit_dispatch(
         let base_path = full_blood_path(rc.base_jni)
         let proxy_lit = blood_str_literal(rc.proxy)
         out.push("pub fn $qtype.into_java(move item: $qtype) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
-        out.push("    let handle = match move std.hot.try_box_new_shared_with_key(\n")
-        out.push("        NsProxyInstance.${rc.spec.blood_type} { value: move item, this_weak: ns.android.runtime.WeakRef { raw: 0u64 } },\n")
-        out.push("        NS_INSTANCE_KEY,\n")
-        out.push("    ) {\n")
+        out.push("    let slot = std.sync.Shared.new_mutex(NsInstanceSlot {\n")
+        out.push("        inner: .Some(NsProxyInstance.${rc.spec.blood_type} { value: move item, this_weak: ns.android.runtime.WeakRef { raw: 0u64 } }),\n")
+        out.push("        released: false,\n")
+        out.push("    })\n")
+        out.push("    let handle = match move std.hot.try_box_new_shared_with_key(move slot, NS_INSTANCE_KEY) {\n")
         out.push("        .Ok(h) => h\n")
-        out.push("        .Err(_) => fail ns.android.runtime.JavaError.Message { message: \"failed to allocate proxy handle\" }\n")
+        out.push("        .Err(rejected) => {\n")
+        out.push("            let dead = ns_drain_slot(rejected)\n")
+        out.push("            std.sync.Shared.release_mutex(move rejected)\n")
+        out.push("            if dead is .Some(inst) {\n")
+        out.push("                ns_cleanup_instance(move inst)\n")
+        out.push("            }\n")
+        out.push("            fail ns.android.runtime.JavaError.Message { message: \"failed to allocate proxy handle\" }\n")
+        out.push("        }\n")
         out.push("    }\n")
         out.push("    let res: Result<u64, ns.android.runtime.JavaError> = try {\n")
         out.push("        ns.android.runtime.Jni.set_pending_ptr(handle.to_i64())?\n")
@@ -1698,13 +1874,15 @@ priv fn emit_dispatch(
         out.push("        .Ok(raw) => $base_path.from_raw(raw)\n")
         out.push("        .Err(e) => {\n")
         out.push("            try { ns.android.runtime.Jni.set_pending_ptr(0i64)? } catch { _ => () }\n")
-        out.push("            match move std.hot.try_box_lease(handle, NS_INSTANCE_KEY) {\n")
-        out.push("                .Claimed { value } => {\n")
-        out.push("                    let (lease, _) = move value\n")
-        out.push("                    std.hot.box_retire(move lease)\n")
+        out.push("            match move ns_retire_slot(handle) {\n")
+        out.push("                .Some(dead_slot) => {\n")
+        out.push("                    let dead = ns_drain_slot(dead_slot)\n")
+        out.push("                    std.sync.Shared.release_mutex(move dead_slot)\n")
+        out.push("                    if dead is .Some(inst) {\n")
+        out.push("                        ns_cleanup_instance(move inst)\n")
+        out.push("                    }\n")
         out.push("                }\n")
-        out.push("                .Invalid => ()\n")
-        out.push("                .Busy => ()\n")
+        out.push("                .None => ()\n")
         out.push("            }\n")
         out.push("            fail e\n")
         out.push("        }\n")
@@ -1761,31 +1939,17 @@ priv fn emit_dispatch(
     out.push("                ns.android.runtime.enter_i64(64i32, || -> Result<i64, ns.android.runtime.JavaError> {\n")
     out.push("                    try {\n")
     out.push("                        if pending_ptr != 0i64 {\n")
-    out.push("                            match move std.hot.try_box_lease(pending_ptr.to_u64(), NS_INSTANCE_KEY) {\n")
-    out.push("                                .Claimed { value } => {\n")
-    out.push("                                    let (lease, instance) = move value\n")
-    out.push("                                    let weak_res: Result<ns.android.runtime.WeakRef, ns.android.runtime.JavaError> = try {\n")
-    out.push("                                        ns.android.runtime.Jni.new_weak_ref(java_this)?\n")
-    out.push("                                    }\n")
-    out.push("                                    match weak_res {\n")
-    out.push("                                        .Ok(new_w) => {\n")
-    out.push("                                            let updated = match move instance {\n")
-    for rc in resolved {
-        out.push("                                                .${rc.spec.blood_type} { value: v, .. } => NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: new_w },\n")
-    }
-    out.push("                                            }\n")
-    out.push("                                            std.hot.box_restore(move lease, move updated)\n")
-    out.push("                                            pending_ptr\n")
-    out.push("                                        }\n")
-    out.push("                                        .Err(e) => {\n")
-    out.push("                                            std.hot.box_restore(move lease, move instance)\n")
-    out.push("                                            fail e\n")
-    out.push("                                        }\n")
-    out.push("                                    }\n")
-    out.push("                                }\n")
-    out.push("                                .Invalid => fail ns.android.runtime.JavaError.Message { message: \"invalid pending proxy handle\" }\n")
-    out.push("                                .Busy => fail ns.android.runtime.JavaError.Message { message: \"pending proxy handle is busy\" }\n")
+    out.push("                            let slot = match move ns_share_slot(pending_ptr.to_u64()) {\n")
+    out.push("                                .Some(s) => s\n")
+    out.push("                                .None => fail ns.android.runtime.JavaError.Message { message: \"invalid pending proxy handle\" }\n")
     out.push("                            }\n")
+    out.push("                            defer std.sync.Shared.release_mutex(move slot)\n")
+    out.push("                            let new_w = ns.android.runtime.Jni.new_weak_ref(java_this)?\n")
+    out.push("                            if !ns_attach_this_weak(slot, new_w) {\n")
+    out.push("                                ns.android.runtime.Jni.delete_weak_ref(new_w)\n")
+    out.push("                                fail ns.android.runtime.JavaError.Message { message: \"pending proxy handle is unavailable\" }\n")
+    out.push("                            }\n")
+    out.push("                            pending_ptr\n")
     out.push("                        } else {\n")
     if has_any_default {
         out.push("                            let new_w = ns.android.runtime.Jni.new_weak_ref(java_this)?\n")
@@ -1801,10 +1965,15 @@ priv fn emit_dispatch(
         out.push("                                    fail ns.android.runtime.JavaError.Message { message: \"unknown default-constructible type_id: $$type_id\" }\n")
         out.push("                                }\n")
         out.push("                            }\n")
-        out.push("                            match move std.hot.try_box_new_shared_with_key(move inst, NS_INSTANCE_KEY) {\n")
+        out.push("                            let slot = std.sync.Shared.new_mutex(NsInstanceSlot { inner: .Some(move inst), released: false })\n")
+        out.push("                            match move std.hot.try_box_new_shared_with_key(move slot, NS_INSTANCE_KEY) {\n")
         out.push("                                .Ok(h) => h.to_i64()\n")
-        out.push("                                .Err(_) => {\n")
-        out.push("                                    ns.android.runtime.Jni.delete_weak_ref(new_w)\n")
+        out.push("                                .Err(rejected) => {\n")
+        out.push("                                    let dead = ns_drain_slot(rejected)\n")
+        out.push("                                    std.sync.Shared.release_mutex(move rejected)\n")
+        out.push("                                    if dead is .Some(d) {\n")
+        out.push("                                        ns_cleanup_instance(move d)\n")
+        out.push("                                    }\n")
         out.push("                                    fail ns.android.runtime.JavaError.Message { message: \"failed to allocate proxy instance\" }\n")
         out.push("                                }\n")
         out.push("                            }\n")
@@ -1831,40 +2000,18 @@ priv fn emit_dispatch(
     out.push("    provide { std.Unsafe } {\n")
     out.push("        provide { ns.android.runtime.JniCall } {\n")
     out.push("            provide { ns.android.runtime.LiveJni(env, cls, cache) } {\n")
-    out.push("                match move std.hot.try_box_lease(ptr.to_u64(), NS_INSTANCE_KEY) {\n")
-    out.push("                    .Claimed { value } => {\n")
-    out.push("                        let (lease, instance) = move value\n")
-    out.push("                        match move instance {\n")
-    for rc in resolved {
-        let qtype = qual_ext_type(app_ns, rc.spec)
-        let needs_value = rc.spec.has_on_release || !rc.spec.ref_fields.is_empty()
-        if needs_value {
-            out.push("                            .${rc.spec.blood_type} { value: v, this_weak: w } => {\n")
-            if rc.spec.has_on_release {
-                let rel_arg = if rc.spec.on_release_mut { "mut v" } else { "v" }
-                out.push("                                $qtype.on_release($rel_arg)\n")
-            }
-            for rf in rc.spec.ref_fields {
-                match rf.kind {
-                    .Weak => out.push("                                ns.android.runtime.Jni.delete_weak_ref(v.${rf.name})\n"),
-                    .Global => out.push("                                ns.android.runtime.Jni.delete_global_ref(v.${rf.name})\n"),
-                    .OptionWeak => out.push("                                if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_weak_ref(r) }\n"),
-                    .OptionGlobal => out.push("                                if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_global_ref(r) }\n"),
-                }
-            }
-            out.push("                                ns.android.runtime.Jni.delete_weak_ref(w)\n")
-            out.push("                            }\n")
-        } else {
-            out.push("                            .${rc.spec.blood_type} { this_weak: w, .. } => {\n")
-            out.push("                                ns.android.runtime.Jni.delete_weak_ref(w)\n")
-            out.push("                            }\n")
-        }
-    }
+    out.push("                match move ns_retire_slot(ptr.to_u64()) {\n")
+    out.push("                    .Some(slot) => {\n")
+    out.push("                        defer std.sync.Shared.release_mutex(move slot)\n")
+    out.push("                        let pending = std.sync.Shared.with_mutex(slot) { st =>\n")
+    out.push("                            st.released = true\n")
+    out.push("                            std.mem.replace<Option<NsProxyInstance>>(mut st.inner, .None)\n")
     out.push("                        }\n")
-    out.push("                        std.hot.box_retire(move lease)\n")
+    out.push("                        if pending is .Some(inst) {\n")
+    out.push("                            ns_cleanup_instance(move inst)\n")
+    out.push("                        }\n")
     out.push("                    }\n")
-    out.push("                    .Invalid => ()\n")
-    out.push("                    .Busy => ()\n")
+    out.push("                    .None => ()\n")
     out.push("                }\n")
     out.push("            }\n")
     out.push("        }\n")
