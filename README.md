@@ -6,6 +6,8 @@ NativeScript publishes a metadata generator that describes every Android SDK cla
 
 [`examples/hello-blood-activity/src/app.blood`](examples/hello-blood-activity/src/app.blood) is the sample app. It subclasses `android.app.Activity`, creates a `TextView` and a `MaterialButton`, counts taps in Blood state, and displays a Material `Snackbar`.
 
+![Hello Blood running on a Pixel 7 next to app.blood](docs/hello-blood-x.png)
+
 ## Prerequisites
 
 Install these tools before building:
