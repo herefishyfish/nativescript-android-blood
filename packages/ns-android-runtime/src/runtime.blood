@@ -1,0 +1,1004 @@
+namespace ns.android.runtime
+
+/// Failure returned by JNI boundary checks and Java calls.
+@derive(Eq, Show)
+pub enum JavaError {
+    NullEnv,
+    NullRef { what: str },
+    Exception { message: str },
+    Message { message: str },
+}
+
+pub fn JavaError.format(e: JavaError) -> str {
+    match e {
+        .NullEnv => "JNIEnv is null",
+        .NullRef { what } => "$what returned null",
+        .Exception { message } => message.clone(),
+        .Message { message } => message.clone(),
+    }
+}
+
+/// Non-owning weak global reference to a Java object.
+@derive(Copy, Eq)
+pub struct WeakRef { pub raw: u64 }
+
+/// Non-owning global reference to a Java object.
+@derive(Copy, Eq)
+pub struct GlobalRef { pub raw: u64 }
+
+/// Lightweight handle wrapping a raw JNI `jobject` reference.
+@derive(Copy, Eq)
+pub struct JavaObject { pub raw: u64 }
+
+pub fn optional_ref(raw: u64) -> Option<u64> {
+    if raw == 0 { .None } else { .Some(raw) }
+}
+
+pub fn require_ref(raw: u64, what: str) -> u64 fails { JavaError } {
+    if raw == 0 { fail JavaError.NullRef { what: what.clone() } }
+    raw
+}
+
+/// Effect service for all generated Android bindings and runtime calls.
+pub service Jni {
+    fn find_class(name: str) -> u64 fails { JavaError }
+    fn new_object(cls_name: str, sig: str, args: [JValue]) -> u64 fails { JavaError }
+
+    fn call_void(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) fails { JavaError }
+    fn call_bool(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> bool fails { JavaError }
+    fn call_i8(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError }
+    fn call_u16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u16 fails { JavaError }
+    fn call_i16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i16 fails { JavaError }
+    fn call_i32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i32 fails { JavaError }
+    fn call_i64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i64 fails { JavaError }
+    fn call_f32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f32 fails { JavaError }
+    fn call_f64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError }
+    fn call_obj(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError }
+
+    fn call_static_void(cls_name: str, name: str, sig: str, args: [JValue]) fails { JavaError }
+    fn call_static_bool(cls_name: str, name: str, sig: str, args: [JValue]) -> bool fails { JavaError }
+    fn call_static_i8(cls_name: str, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError }
+    fn call_static_u16(cls_name: str, name: str, sig: str, args: [JValue]) -> u16 fails { JavaError }
+    fn call_static_i16(cls_name: str, name: str, sig: str, args: [JValue]) -> i16 fails { JavaError }
+    fn call_static_i32(cls_name: str, name: str, sig: str, args: [JValue]) -> i32 fails { JavaError }
+    fn call_static_i64(cls_name: str, name: str, sig: str, args: [JValue]) -> i64 fails { JavaError }
+    fn call_static_f32(cls_name: str, name: str, sig: str, args: [JValue]) -> f32 fails { JavaError }
+    fn call_static_f64(cls_name: str, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError }
+    fn call_static_obj(cls_name: str, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError }
+
+    fn get_field_bool(cls_name: str, obj: u64, name: str, sig: str) -> bool fails { JavaError }
+    fn get_field_i8(cls_name: str, obj: u64, name: str, sig: str) -> i8 fails { JavaError }
+    fn get_field_u16(cls_name: str, obj: u64, name: str, sig: str) -> u16 fails { JavaError }
+    fn get_field_i16(cls_name: str, obj: u64, name: str, sig: str) -> i16 fails { JavaError }
+    fn get_field_i32(cls_name: str, obj: u64, name: str, sig: str) -> i32 fails { JavaError }
+    fn get_field_i64(cls_name: str, obj: u64, name: str, sig: str) -> i64 fails { JavaError }
+    fn get_field_f32(cls_name: str, obj: u64, name: str, sig: str) -> f32 fails { JavaError }
+    fn get_field_f64(cls_name: str, obj: u64, name: str, sig: str) -> f64 fails { JavaError }
+    fn get_field_obj(cls_name: str, obj: u64, name: str, sig: str) -> u64 fails { JavaError }
+
+    fn set_field_bool(cls_name: str, obj: u64, name: str, sig: str, value: bool) fails { JavaError }
+    fn set_field_i8(cls_name: str, obj: u64, name: str, sig: str, value: i8) fails { JavaError }
+    fn set_field_u16(cls_name: str, obj: u64, name: str, sig: str, value: u16) fails { JavaError }
+    fn set_field_i16(cls_name: str, obj: u64, name: str, sig: str, value: i16) fails { JavaError }
+    fn set_field_i32(cls_name: str, obj: u64, name: str, sig: str, value: i32) fails { JavaError }
+    fn set_field_i64(cls_name: str, obj: u64, name: str, sig: str, value: i64) fails { JavaError }
+    fn set_field_f32(cls_name: str, obj: u64, name: str, sig: str, value: f32) fails { JavaError }
+    fn set_field_f64(cls_name: str, obj: u64, name: str, sig: str, value: f64) fails { JavaError }
+    fn set_field_obj(cls_name: str, obj: u64, name: str, sig: str, value: u64) fails { JavaError }
+
+    fn get_static_field_bool(cls_name: str, name: str, sig: str) -> bool fails { JavaError }
+    fn get_static_field_i8(cls_name: str, name: str, sig: str) -> i8 fails { JavaError }
+    fn get_static_field_u16(cls_name: str, name: str, sig: str) -> u16 fails { JavaError }
+    fn get_static_field_i16(cls_name: str, name: str, sig: str) -> i16 fails { JavaError }
+    fn get_static_field_i32(cls_name: str, name: str, sig: str) -> i32 fails { JavaError }
+    fn get_static_field_i64(cls_name: str, name: str, sig: str) -> i64 fails { JavaError }
+    fn get_static_field_f32(cls_name: str, name: str, sig: str) -> f32 fails { JavaError }
+    fn get_static_field_f64(cls_name: str, name: str, sig: str) -> f64 fails { JavaError }
+    fn get_static_field_obj(cls_name: str, name: str, sig: str) -> u64 fails { JavaError }
+
+    fn new_string(text: str) -> u64 fails { JavaError }
+    fn read_string(raw: u64) -> str fails { JavaError }
+    fn delete_local_ref(raw: u64)
+    fn new_weak_ref(raw: u64) -> WeakRef fails { JavaError }
+    fn upgrade_weak_ref(w: WeakRef) -> Option<u64> fails { JavaError }
+    fn delete_weak_ref(w: WeakRef)
+    fn new_global_ref(raw: u64) -> GlobalRef fails { JavaError }
+    fn delete_global_ref(g: GlobalRef)
+    fn push_local_frame(cap: i32) fails { JavaError }
+    fn pop_local_frame(result: u64) -> u64
+    fn array_len(arr: u64) -> i32 fails { JavaError }
+    fn get_object_array_element(arr: u64, index: i32) -> u64 fails { JavaError }
+    fn throw_runtime_exception(message: str)
+    fn set_pending_ptr(ptr: i64) fails { JavaError }
+
+    fn unbox_bool(obj: u64) -> bool fails { JavaError }
+    fn unbox_i8(obj: u64) -> i8 fails { JavaError }
+    fn unbox_u16(obj: u64) -> u16 fails { JavaError }
+    fn unbox_i16(obj: u64) -> i16 fails { JavaError }
+    fn unbox_i32(obj: u64) -> i32 fails { JavaError }
+    fn unbox_i64(obj: u64) -> i64 fails { JavaError }
+    fn unbox_f32(obj: u64) -> f32 fails { JavaError }
+    fn unbox_f64(obj: u64) -> f64 fails { JavaError }
+
+    fn box_bool(value: bool) -> u64 fails { JavaError }
+    fn box_i8(value: i8) -> u64 fails { JavaError }
+    fn box_u16(value: u16) -> u64 fails { JavaError }
+    fn box_i16(value: i16) -> u64 fails { JavaError }
+    fn box_i32(value: i32) -> u64 fails { JavaError }
+    fn box_i64(value: i64) -> u64 fails { JavaError }
+    fn box_f32(value: f32) -> u64 fails { JavaError }
+    fn box_f64(value: f64) -> u64 fails { JavaError }
+}
+
+pub fn WeakRef.is_null(w: WeakRef) -> bool { w.raw == 0 }
+pub fn WeakRef.upgrade(w: WeakRef) -> Option<u64> needs { Jni } fails { JavaError } {
+    Jni.upgrade_weak_ref(w)?
+}
+pub fn WeakRef.delete(w: WeakRef) needs { Jni } {
+    Jni.delete_weak_ref(w)
+}
+
+pub fn GlobalRef.is_null(g: GlobalRef) -> bool { g.raw == 0 }
+pub fn GlobalRef.delete(g: GlobalRef) needs { Jni } {
+    Jni.delete_global_ref(g)
+}
+
+pub fn JavaObject.from_raw(raw: u64) -> JavaObject { JavaObject { raw } }
+pub fn JavaObject.as_raw(o: JavaObject) -> u64 { o.raw }
+pub fn JavaObject.is_null(o: JavaObject) -> bool { o.raw == 0 }
+pub fn JavaObject.downgrade(o: JavaObject) -> WeakRef needs { Jni } fails { JavaError } {
+    Jni.new_weak_ref(o.raw)?
+}
+
+/// Runs a void JNI callback inside a local frame, converting `JavaError` to a thrown `RuntimeException`.
+pub fn enter_void(cap: i32, body: () -> Result<(), JavaError>) needs { Jni } {
+    try {
+        Jni.push_local_frame(cap)?
+        let res = body()
+        let _ = Jni.pop_local_frame(0)
+        match res {
+            .Ok(_) => (),
+            .Err(e) => Jni.throw_runtime_exception(e.format()),
+        }
+    } catch {
+        e => Jni.throw_runtime_exception(e.format()),
+    }
+}
+
+/// Runs an object-returning JNI callback inside a local frame, preserving the return ref across pop.
+pub fn enter_obj(cap: i32, body: () -> Result<u64, JavaError>) -> u64 needs { Jni } {
+    try {
+        Jni.push_local_frame(cap)?
+        match body() {
+            .Ok(obj) => Jni.pop_local_frame(obj),
+            .Err(e) => {
+                let _ = Jni.pop_local_frame(0)
+                Jni.throw_runtime_exception(e.format())
+                0
+            }
+        }
+    } catch {
+        e => {
+            Jni.throw_runtime_exception(e.format())
+            0
+        }
+    }
+}
+
+/// Runs an `i64`-returning JNI callback inside a local frame, returning `0` after throwing on failure.
+pub fn enter_i64(cap: i32, body: () -> Result<i64, JavaError>) -> i64 needs { Jni } {
+    try {
+        Jni.push_local_frame(cap)?
+        let res = body()
+        let _ = Jni.pop_local_frame(0)
+        match res {
+            .Ok(v) => v,
+            .Err(e) => {
+                Jni.throw_runtime_exception(e.format())
+                0
+            }
+        }
+    } catch {
+        e => {
+            Jni.throw_runtime_exception(e.format())
+            0
+        }
+    }
+}
+
+// ============================================================================
+// LiveJni helpers
+// ============================================================================
+
+priv fn delete_local_quiet(env: u64, obj: u64) needs { std.Unsafe, JniCall } {
+    if env == 0 || obj == 0 { return }
+    try { raw_delete_local_ref(env, obj)? } catch { _ => () }
+}
+
+priv fn read_string_unchecked(env: u64, s: u64) -> str needs { std.Unsafe, JniCall } fails { JavaError } {
+    let len = raw_get_string_length(env, s)?
+    if len <= 0 { return "" }
+    let units: Vec<u16> = Vec.with_capacity(len.to_u64())
+    for _ in 0..len {
+        units.push(0u16)
+    }
+    raw_get_string_region(env, s, 0, len, mut units)?
+    utf16_to_utf8(units)
+}
+
+priv fn describe_exception(env: u64, throwable: u64) -> str needs { std.Unsafe, JniCall } {
+    let res = try {
+        let cls = raw_get_object_class(env, throwable)?
+        if cls == 0 {
+            if raw_exception_check(env)? { raw_exception_clear(env)? }
+            return "(unknown)"
+        }
+        let mid = raw_get_method_id(env, cls, "toString", "()Ljava/lang/String;")?
+        delete_local_quiet(env, cls)
+        if mid == 0 || raw_exception_check(env)? {
+            if raw_exception_check(env)? { raw_exception_clear(env)? }
+            return "(unknown)"
+        }
+        let text = raw_call_obj_a(env, throwable, mid, [], SLOT_CALL_OBJECT_METHOD_A)?
+        if raw_exception_check(env)? {
+            raw_exception_clear(env)?
+            return "(unknown)"
+        }
+        if text == 0 { return "null" }
+        let s = read_string_unchecked(env, text)?
+        delete_local_quiet(env, text)
+        s
+    } catch {
+        _ => "(unknown)",
+    }
+    res
+}
+
+priv fn check_exception(env: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    if !raw_exception_check(env)? { return }
+    let throwable = raw_exception_occurred(env)?
+    raw_exception_clear(env)?
+    if throwable == 0 {
+        fail JavaError.Exception { message: "(unknown)" }
+    }
+    let message = describe_exception(env, throwable)
+    delete_local_quiet(env, throwable)
+    fail JavaError.Exception { message }
+}
+
+priv fn live_find_class(env: u64, runtime_cls: u64, name: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let direct = raw_find_class(env, name)?
+    if !raw_exception_check(env)? && direct != 0 {
+        return direct
+    }
+    if raw_exception_check(env)? {
+        raw_exception_clear(env)?
+    }
+    if runtime_cls == 0 {
+        fail JavaError.NullRef { what: name.clone() }
+    }
+    let cls_cls = raw_find_class(env, "java/lang/Class")?
+    check_exception(env)?
+    if cls_cls == 0 { fail JavaError.NullRef { what: "java/lang/Class" } }
+    let get_loader = raw_get_method_id(env, cls_cls, "getClassLoader", "()Ljava/lang/ClassLoader;")?
+    delete_local_quiet(env, cls_cls)
+    check_exception(env)?
+    if get_loader == 0 { fail JavaError.NullRef { what: "Class.getClassLoader" } }
+
+    let loader = raw_call_obj_a(env, runtime_cls, get_loader, [], SLOT_CALL_OBJECT_METHOD_A)?
+    check_exception(env)?
+    if loader == 0 { fail JavaError.NullRef { what: "ClassLoader" } }
+
+    let loader_cls = raw_get_object_class(env, loader)?
+    if loader_cls == 0 {
+        delete_local_quiet(env, loader)
+        check_exception(env)?
+        fail JavaError.NullRef { what: "ClassLoader class" }
+    }
+    let load_class = raw_get_method_id(env, loader_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")?
+    delete_local_quiet(env, loader_cls)
+    if load_class == 0 {
+        delete_local_quiet(env, loader)
+        check_exception(env)?
+        fail JavaError.NullRef { what: "ClassLoader.loadClass" }
+    }
+
+    let dotted = name.replace("/", ".")
+    let jname = raw_new_string_utf16(env, dotted)?
+    if jname == 0 {
+        delete_local_quiet(env, loader)
+        check_exception(env)?
+        fail JavaError.NullRef { what: dotted }
+    }
+    let loaded = raw_call_obj_a(env, loader, load_class, [JValue.from_obj(jname)], SLOT_CALL_OBJECT_METHOD_A)?
+    delete_local_quiet(env, jname)
+    delete_local_quiet(env, loader)
+    check_exception(env)?
+    require_ref(loaded, name)?
+}
+
+priv fn resolve_instance_method(env: u64, runtime_cls: u64, cls_name: str, obj: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let _ = require_ref(obj, cls_name)?
+    let cls = live_find_class(env, runtime_cls, cls_name)?
+    let mid: Result<u64, JavaError> = try {
+        let id = raw_get_method_id(env, cls, name, sig)?
+        check_exception(env)?
+        Result.Ok(require_ref(id, name)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    delete_local_quiet(env, cls)
+    match mid {
+        .Ok(id) => id,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn resolve_static_method(env: u64, runtime_cls: u64, cls_name: str, name: str, sig: str) -> (u64, u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let cls = live_find_class(env, runtime_cls, cls_name)?
+    let res: Result<u64, JavaError> = try {
+        let id = raw_get_static_method_id(env, cls, name, sig)?
+        check_exception(env)?
+        Result.Ok(require_ref(id, name)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    match res {
+        .Ok(id) => (cls, id),
+        .Err(e) => {
+            delete_local_quiet(env, cls)
+            fail e
+        }
+    }
+}
+
+priv fn resolve_instance_field(env: u64, runtime_cls: u64, cls_name: str, obj: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let _ = require_ref(obj, cls_name)?
+    let cls = live_find_class(env, runtime_cls, cls_name)?
+    let res: Result<u64, JavaError> = try {
+        let id = raw_get_field_id(env, cls, name, sig)?
+        check_exception(env)?
+        Result.Ok(require_ref(id, name)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    delete_local_quiet(env, cls)
+    match res {
+        .Ok(id) => id,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn resolve_static_field(env: u64, runtime_cls: u64, cls_name: str, name: str, sig: str) -> (u64, u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let cls = live_find_class(env, runtime_cls, cls_name)?
+    let res: Result<u64, JavaError> = try {
+        let id = raw_get_static_field_id(env, cls, name, sig)?
+        check_exception(env)?
+        Result.Ok(require_ref(id, name)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    match res {
+        .Ok(id) => (cls, id),
+        .Err(e) => {
+            delete_local_quiet(env, cls)
+            fail e
+        }
+    }
+}
+
+priv fn throw_utf16_runtime_exception(env: u64, cls: u64, message: str) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let mid = raw_get_method_id(env, cls, "<init>", "(Ljava/lang/String;)V")?
+    if mid == 0 || raw_exception_check(env)? { return false }
+    let jmsg = raw_new_string_utf16(env, message)?
+    if jmsg == 0 || raw_exception_check(env)? {
+        delete_local_quiet(env, jmsg)
+        return false
+    }
+    let exc = raw_new_object_a(env, cls, mid, [JValue.from_obj(jmsg)])?
+    delete_local_quiet(env, jmsg)
+    if exc == 0 || raw_exception_check(env)? {
+        delete_local_quiet(env, exc)
+        return false
+    }
+    let _ = raw_throw(env, exc)?
+    delete_local_quiet(env, exc)
+    true
+}
+
+priv fn live_throw_runtime_exception(env: u64, runtime_cls: u64, message: str) needs { std.Unsafe, JniCall } {
+    if env == 0 { return }
+    try {
+        if raw_exception_check(env)? {
+            raw_exception_clear(env)?
+        }
+        let cls = live_find_class(env, runtime_cls, "java/lang/RuntimeException")?
+        let ok = try { throw_utf16_runtime_exception(env, cls, message)? } catch { _ => false }
+        if !ok {
+            if raw_exception_check(env)? {
+                raw_exception_clear(env)?
+            }
+            let _ = raw_throw_new(env, cls, "Blood runtime error")?
+        }
+        delete_local_quiet(env, cls)
+    } catch {
+        _ => (),
+    }
+}
+
+/// Live JNI 1.6 layer backed by a raw `JNIEnv*` and the `com/tns/BloodRuntime` class handle.
+pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64): Jni needs { std.Unsafe, JniCall } {
+    fn find_class(name: str) -> u64 fails { JavaError } {
+        live_find_class(env_raw, runtime_cls_raw, name)?
+    }
+
+    fn new_object(cls_name: str, sig: str, args: [JValue]) -> u64 fails { JavaError } {
+        let cls = live_find_class(env_raw, runtime_cls_raw, cls_name)?
+        let res: Result<u64, JavaError> = try {
+            let mid = raw_get_method_id(env_raw, cls, "<init>", sig)?
+            check_exception(env_raw)?
+            let _ = require_ref(mid, "<init>")?
+            let obj = raw_new_object_a(env_raw, cls, mid, args)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(obj, cls_name)?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res {
+            .Ok(obj) => obj,
+            .Err(e) => fail e,
+        }
+    }
+
+    fn call_void(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_call_void_a(env_raw, obj, mid, args, SLOT_CALL_VOID_METHOD_A)?
+        check_exception(env_raw)?
+    }
+    fn call_bool(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> bool fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_bool_a(env_raw, obj, mid, args, SLOT_CALL_BOOLEAN_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_i8(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_i8_a(env_raw, obj, mid, args, SLOT_CALL_BYTE_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_u16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u16 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_u16_a(env_raw, obj, mid, args, SLOT_CALL_CHAR_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_i16(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i16 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_i16_a(env_raw, obj, mid, args, SLOT_CALL_SHORT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_i32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i32 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_i32_a(env_raw, obj, mid, args, SLOT_CALL_INT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_i64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> i64 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_i64_a(env_raw, obj, mid, args, SLOT_CALL_LONG_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_f32(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f32 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_f32_a(env_raw, obj, mid, args, SLOT_CALL_FLOAT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_f64(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_f64_a(env_raw, obj, mid, args, SLOT_CALL_DOUBLE_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn call_obj(cls_name: str, obj: u64, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        let v = raw_call_obj_a(env_raw, obj, mid, args, SLOT_CALL_OBJECT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+
+    fn call_static_void(cls_name: str, name: str, sig: str, args: [JValue]) fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<(), JavaError> = try {
+            raw_call_void_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_VOID_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(())
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(_) => (), .Err(e) => fail e }
+    }
+    fn call_static_bool(cls_name: str, name: str, sig: str, args: [JValue]) -> bool fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<bool, JavaError> = try {
+            let v = raw_call_bool_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_BOOLEAN_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_i8(cls_name: str, name: str, sig: str, args: [JValue]) -> i8 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i8, JavaError> = try {
+            let v = raw_call_i8_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_BYTE_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_u16(cls_name: str, name: str, sig: str, args: [JValue]) -> u16 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<u16, JavaError> = try {
+            let v = raw_call_u16_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_CHAR_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_i16(cls_name: str, name: str, sig: str, args: [JValue]) -> i16 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i16, JavaError> = try {
+            let v = raw_call_i16_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_SHORT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_i32(cls_name: str, name: str, sig: str, args: [JValue]) -> i32 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i32, JavaError> = try {
+            let v = raw_call_i32_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_INT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_i64(cls_name: str, name: str, sig: str, args: [JValue]) -> i64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i64, JavaError> = try {
+            let v = raw_call_i64_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_LONG_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_f32(cls_name: str, name: str, sig: str, args: [JValue]) -> f32 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<f32, JavaError> = try {
+            let v = raw_call_f32_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_FLOAT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_f64(cls_name: str, name: str, sig: str, args: [JValue]) -> f64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<f64, JavaError> = try {
+            let v = raw_call_f64_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_DOUBLE_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn call_static_obj(cls_name: str, name: str, sig: str, args: [JValue]) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, args, SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(v)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+
+    fn get_field_bool(cls_name: str, obj: u64, name: str, sig: str) -> bool fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_bool_field(env_raw, obj, fid, SLOT_GET_BOOLEAN_FIELD)?
+    }
+    fn get_field_i8(cls_name: str, obj: u64, name: str, sig: str) -> i8 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_i8_field(env_raw, obj, fid, SLOT_GET_BYTE_FIELD)?
+    }
+    fn get_field_u16(cls_name: str, obj: u64, name: str, sig: str) -> u16 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_u16_field(env_raw, obj, fid, SLOT_GET_CHAR_FIELD)?
+    }
+    fn get_field_i16(cls_name: str, obj: u64, name: str, sig: str) -> i16 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_i16_field(env_raw, obj, fid, SLOT_GET_SHORT_FIELD)?
+    }
+    fn get_field_i32(cls_name: str, obj: u64, name: str, sig: str) -> i32 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_i32_field(env_raw, obj, fid, SLOT_GET_INT_FIELD)?
+    }
+    fn get_field_i64(cls_name: str, obj: u64, name: str, sig: str) -> i64 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_i64_field(env_raw, obj, fid, SLOT_GET_LONG_FIELD)?
+    }
+    fn get_field_f32(cls_name: str, obj: u64, name: str, sig: str) -> f32 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_f32_field(env_raw, obj, fid, SLOT_GET_FLOAT_FIELD)?
+    }
+    fn get_field_f64(cls_name: str, obj: u64, name: str, sig: str) -> f64 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_f64_field(env_raw, obj, fid, SLOT_GET_DOUBLE_FIELD)?
+    }
+    fn get_field_obj(cls_name: str, obj: u64, name: str, sig: str) -> u64 fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_get_obj_field(env_raw, obj, fid, SLOT_GET_OBJECT_FIELD)?
+    }
+
+    fn set_field_bool(cls_name: str, obj: u64, name: str, sig: str, value: bool) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_bool_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_i8(cls_name: str, obj: u64, name: str, sig: str, value: i8) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_i8_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_u16(cls_name: str, obj: u64, name: str, sig: str, value: u16) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_u16_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_i16(cls_name: str, obj: u64, name: str, sig: str, value: i16) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_i16_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_i32(cls_name: str, obj: u64, name: str, sig: str, value: i32) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_i32_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_i64(cls_name: str, obj: u64, name: str, sig: str, value: i64) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_i64_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_f32(cls_name: str, obj: u64, name: str, sig: str, value: f32) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_f32_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_f64(cls_name: str, obj: u64, name: str, sig: str, value: f64) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_f64_field(env_raw, obj, fid, value)?
+    }
+    fn set_field_obj(cls_name: str, obj: u64, name: str, sig: str, value: u64) fails { JavaError } {
+        let fid = resolve_instance_field(env_raw, runtime_cls_raw, cls_name, obj, name, sig)?
+        raw_set_obj_field(env_raw, obj, fid, value)?
+    }
+
+    fn get_static_field_bool(cls_name: str, name: str, sig: str) -> bool fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<bool, JavaError> = try { .Ok(raw_get_bool_field(env_raw, cls, fid, SLOT_GET_STATIC_BOOLEAN_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_i8(cls_name: str, name: str, sig: str) -> i8 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i8, JavaError> = try { .Ok(raw_get_i8_field(env_raw, cls, fid, SLOT_GET_STATIC_BYTE_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_u16(cls_name: str, name: str, sig: str) -> u16 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<u16, JavaError> = try { .Ok(raw_get_u16_field(env_raw, cls, fid, SLOT_GET_STATIC_CHAR_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_i16(cls_name: str, name: str, sig: str) -> i16 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i16, JavaError> = try { .Ok(raw_get_i16_field(env_raw, cls, fid, SLOT_GET_STATIC_SHORT_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_i32(cls_name: str, name: str, sig: str) -> i32 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i32, JavaError> = try { .Ok(raw_get_i32_field(env_raw, cls, fid, SLOT_GET_STATIC_INT_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_i64(cls_name: str, name: str, sig: str) -> i64 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<i64, JavaError> = try { .Ok(raw_get_i64_field(env_raw, cls, fid, SLOT_GET_STATIC_LONG_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_f32(cls_name: str, name: str, sig: str) -> f32 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<f32, JavaError> = try { .Ok(raw_get_f32_field(env_raw, cls, fid, SLOT_GET_STATIC_FLOAT_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_f64(cls_name: str, name: str, sig: str) -> f64 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<f64, JavaError> = try { .Ok(raw_get_f64_field(env_raw, cls, fid, SLOT_GET_STATIC_DOUBLE_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn get_static_field_obj(cls_name: str, name: str, sig: str) -> u64 fails { JavaError } {
+        let (cls, fid) = resolve_static_field(env_raw, runtime_cls_raw, cls_name, name, sig)?
+        let res: Result<u64, JavaError> = try { .Ok(raw_get_obj_field(env_raw, cls, fid, SLOT_GET_STATIC_OBJECT_FIELD)?) } catch { e => Result.Err(e) }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+
+    fn new_string(text: str) -> u64 fails { JavaError } {
+        let s = raw_new_string_utf16(env_raw, text)?
+        check_exception(env_raw)?
+        require_ref(s, "NewString")?
+    }
+
+    fn read_string(raw: u64) -> str fails { JavaError } {
+        let _ = require_ref(raw, "read_string")?
+        let s = read_string_unchecked(env_raw, raw)?
+        check_exception(env_raw)?
+        s
+    }
+
+    fn delete_local_ref(raw: u64) {
+        delete_local_quiet(env_raw, raw)
+    }
+
+    fn new_weak_ref(raw: u64) -> WeakRef fails { JavaError } {
+        let _ = require_ref(raw, "new_weak_ref")?
+        let w = raw_new_weak_global_ref(env_raw, raw)?
+        check_exception(env_raw)?
+        WeakRef { raw: require_ref(w, "NewWeakGlobalRef")? }
+    }
+
+    fn upgrade_weak_ref(w: WeakRef) -> Option<u64> fails { JavaError } {
+        if w.raw == 0 { return .None }
+        if raw_is_same_object(env_raw, w.raw, 0)? { return .None }
+        let local = raw_new_local_ref(env_raw, w.raw)?
+        check_exception(env_raw)?
+        optional_ref(local)
+    }
+
+    fn delete_weak_ref(w: WeakRef) {
+        if env_raw == 0 || w.raw == 0 { return }
+        try { raw_delete_weak_global_ref(env_raw, w.raw)? } catch { _ => () }
+    }
+
+    fn new_global_ref(raw: u64) -> GlobalRef fails { JavaError } {
+        let _ = require_ref(raw, "new_global_ref")?
+        let g = raw_new_global_ref(env_raw, raw)?
+        check_exception(env_raw)?
+        GlobalRef { raw: require_ref(g, "NewGlobalRef")? }
+    }
+
+    fn delete_global_ref(g: GlobalRef) {
+        if env_raw == 0 || g.raw == 0 { return }
+        try { raw_delete_global_ref(env_raw, g.raw)? } catch { _ => () }
+    }
+
+    fn push_local_frame(cap: i32) fails { JavaError } {
+        if cap < 0 { fail JavaError.Message { message: "local frame capacity must be non-negative" } }
+        let rc = raw_push_local_frame(env_raw, cap)?
+        check_exception(env_raw)?
+        if rc != JNI_OK {
+            fail JavaError.Message { message: "PushLocalFrame failed" }
+        }
+    }
+
+    fn pop_local_frame(result: u64) -> u64 {
+        if env_raw == 0 { return 0 }
+        try { raw_pop_local_frame(env_raw, result)? } catch { _ => 0 }
+    }
+
+    fn array_len(arr: u64) -> i32 fails { JavaError } {
+        let _ = require_ref(arr, "array_len")?
+        let len = raw_get_array_length(env_raw, arr)?
+        check_exception(env_raw)?
+        len
+    }
+
+    fn get_object_array_element(arr: u64, index: i32) -> u64 fails { JavaError } {
+        let _ = require_ref(arr, "get_object_array_element")?
+        if index < 0 { fail JavaError.Message { message: "array index must be non-negative" } }
+        let elem = raw_get_object_array_element(env_raw, arr, index)?
+        check_exception(env_raw)?
+        elem
+    }
+
+    fn throw_runtime_exception(message: str) {
+        live_throw_runtime_exception(env_raw, runtime_cls_raw, message)
+    }
+
+    fn set_pending_ptr(ptr: i64) fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "com/tns/BloodRuntime", "setPendingPtr", "(J)V")?
+        let res: Result<(), JavaError> = try {
+            raw_call_void_a(env_raw, cls, mid, [JValue.from_i64(ptr)], SLOT_CALL_STATIC_VOID_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(())
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(_) => (), .Err(e) => fail e }
+    }
+
+    fn unbox_bool(obj: u64) -> bool fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Boolean", obj, "booleanValue", "()Z")?
+        let v = raw_call_bool_a(env_raw, obj, mid, [], SLOT_CALL_BOOLEAN_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_i8(obj: u64) -> i8 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Byte", obj, "byteValue", "()B")?
+        let v = raw_call_i8_a(env_raw, obj, mid, [], SLOT_CALL_BYTE_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_u16(obj: u64) -> u16 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Character", obj, "charValue", "()C")?
+        let v = raw_call_u16_a(env_raw, obj, mid, [], SLOT_CALL_CHAR_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_i16(obj: u64) -> i16 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Short", obj, "shortValue", "()S")?
+        let v = raw_call_i16_a(env_raw, obj, mid, [], SLOT_CALL_SHORT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_i32(obj: u64) -> i32 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Integer", obj, "intValue", "()I")?
+        let v = raw_call_i32_a(env_raw, obj, mid, [], SLOT_CALL_INT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_i64(obj: u64) -> i64 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Long", obj, "longValue", "()J")?
+        let v = raw_call_i64_a(env_raw, obj, mid, [], SLOT_CALL_LONG_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_f32(obj: u64) -> f32 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Float", obj, "floatValue", "()F")?
+        let v = raw_call_f32_a(env_raw, obj, mid, [], SLOT_CALL_FLOAT_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+    fn unbox_f64(obj: u64) -> f64 fails { JavaError } {
+        let mid = resolve_instance_method(env_raw, runtime_cls_raw, "java/lang/Double", obj, "doubleValue", "()D")?
+        let v = raw_call_f64_a(env_raw, obj, mid, [], SLOT_CALL_DOUBLE_METHOD_A)?
+        check_exception(env_raw)?
+        v
+    }
+
+    fn box_bool(value: bool) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_bool(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Boolean.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_i8(value: i8) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Byte", "valueOf", "(B)Ljava/lang/Byte;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_i8(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Byte.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_u16(value: u16) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Character", "valueOf", "(C)Ljava/lang/Character;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_u16(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Character.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_i16(value: i16) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Short", "valueOf", "(S)Ljava/lang/Short;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_i16(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Short.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_i32(value: i32) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_i32(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Integer.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_i64(value: i64) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_i64(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Long.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_f32(value: f32) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Float", "valueOf", "(F)Ljava/lang/Float;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_f32(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Float.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+    fn box_f64(value: f64) -> u64 fails { JavaError } {
+        let (cls, mid) = resolve_static_method(env_raw, runtime_cls_raw, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;")?
+        let res: Result<u64, JavaError> = try {
+            let v = raw_call_obj_a(env_raw, cls, mid, [JValue.from_f64(value)], SLOT_CALL_STATIC_OBJECT_METHOD_A)?
+            check_exception(env_raw)?
+            Result.Ok(require_ref(v, "Double.valueOf")?)
+        } catch {
+            e => Result.Err(e),
+        }
+        delete_local_quiet(env_raw, cls)
+        match res { .Ok(v) => v, .Err(e) => fail e }
+    }
+}

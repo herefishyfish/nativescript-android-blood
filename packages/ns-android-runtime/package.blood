@@ -1,0 +1,8 @@
+Package {
+    name: "ns_android_runtime"
+    src: "src"
+    caps: []
+    ffi: Ffi {
+        symbols: ["@indirect"]
+    }
+}

@@ -1,0 +1,590 @@
+namespace ns.android.runtime
+
+// JNI 1.6 version and status constants.
+pub const JNI_VERSION_1_6: i32 = 0x0001_0006
+pub const JNI_OK: i32 = 0
+pub const JNI_ERR: i32 = -1
+pub const JNI_EINVAL: i32 = -6
+
+pub const JNI_FALSE: u8 = 0
+pub const JNI_TRUE: u8 = 1
+
+// JNINativeInterface vtable slot indices (verified against NDK 27.3.13750724 jni.h).
+pub const SLOT_GET_VERSION: u64 = 4
+pub const SLOT_FIND_CLASS: u64 = 6
+pub const SLOT_THROW: u64 = 13
+pub const SLOT_THROW_NEW: u64 = 14
+pub const SLOT_EXCEPTION_OCCURRED: u64 = 15
+pub const SLOT_EXCEPTION_CLEAR: u64 = 17
+pub const SLOT_PUSH_LOCAL_FRAME: u64 = 19
+pub const SLOT_POP_LOCAL_FRAME: u64 = 20
+pub const SLOT_NEW_GLOBAL_REF: u64 = 21
+pub const SLOT_DELETE_GLOBAL_REF: u64 = 22
+pub const SLOT_DELETE_LOCAL_REF: u64 = 23
+pub const SLOT_IS_SAME_OBJECT: u64 = 24
+pub const SLOT_NEW_LOCAL_REF: u64 = 25
+pub const SLOT_NEW_OBJECT_A: u64 = 30
+pub const SLOT_GET_OBJECT_CLASS: u64 = 31
+pub const SLOT_IS_INSTANCE_OF: u64 = 32
+pub const SLOT_GET_METHOD_ID: u64 = 33
+
+pub const SLOT_CALL_OBJECT_METHOD_A: u64 = 36
+pub const SLOT_CALL_BOOLEAN_METHOD_A: u64 = 39
+pub const SLOT_CALL_BYTE_METHOD_A: u64 = 42
+pub const SLOT_CALL_CHAR_METHOD_A: u64 = 45
+pub const SLOT_CALL_SHORT_METHOD_A: u64 = 48
+pub const SLOT_CALL_INT_METHOD_A: u64 = 51
+pub const SLOT_CALL_LONG_METHOD_A: u64 = 54
+pub const SLOT_CALL_FLOAT_METHOD_A: u64 = 57
+pub const SLOT_CALL_DOUBLE_METHOD_A: u64 = 60
+pub const SLOT_CALL_VOID_METHOD_A: u64 = 63
+
+pub const SLOT_GET_FIELD_ID: u64 = 94
+pub const SLOT_GET_OBJECT_FIELD: u64 = 95
+pub const SLOT_GET_BOOLEAN_FIELD: u64 = 96
+pub const SLOT_GET_BYTE_FIELD: u64 = 97
+pub const SLOT_GET_CHAR_FIELD: u64 = 98
+pub const SLOT_GET_SHORT_FIELD: u64 = 99
+pub const SLOT_GET_INT_FIELD: u64 = 100
+pub const SLOT_GET_LONG_FIELD: u64 = 101
+pub const SLOT_GET_FLOAT_FIELD: u64 = 102
+pub const SLOT_GET_DOUBLE_FIELD: u64 = 103
+pub const SLOT_SET_OBJECT_FIELD: u64 = 104
+pub const SLOT_SET_BOOLEAN_FIELD: u64 = 105
+pub const SLOT_SET_BYTE_FIELD: u64 = 106
+pub const SLOT_SET_CHAR_FIELD: u64 = 107
+pub const SLOT_SET_SHORT_FIELD: u64 = 108
+pub const SLOT_SET_INT_FIELD: u64 = 109
+pub const SLOT_SET_LONG_FIELD: u64 = 110
+pub const SLOT_SET_FLOAT_FIELD: u64 = 111
+pub const SLOT_SET_DOUBLE_FIELD: u64 = 112
+
+pub const SLOT_GET_STATIC_METHOD_ID: u64 = 113
+pub const SLOT_CALL_STATIC_OBJECT_METHOD_A: u64 = 116
+pub const SLOT_CALL_STATIC_BOOLEAN_METHOD_A: u64 = 119
+pub const SLOT_CALL_STATIC_BYTE_METHOD_A: u64 = 122
+pub const SLOT_CALL_STATIC_CHAR_METHOD_A: u64 = 125
+pub const SLOT_CALL_STATIC_SHORT_METHOD_A: u64 = 128
+pub const SLOT_CALL_STATIC_INT_METHOD_A: u64 = 131
+pub const SLOT_CALL_STATIC_LONG_METHOD_A: u64 = 134
+pub const SLOT_CALL_STATIC_FLOAT_METHOD_A: u64 = 137
+pub const SLOT_CALL_STATIC_DOUBLE_METHOD_A: u64 = 140
+pub const SLOT_CALL_STATIC_VOID_METHOD_A: u64 = 143
+
+pub const SLOT_GET_STATIC_FIELD_ID: u64 = 144
+pub const SLOT_GET_STATIC_OBJECT_FIELD: u64 = 145
+pub const SLOT_GET_STATIC_BOOLEAN_FIELD: u64 = 146
+pub const SLOT_GET_STATIC_BYTE_FIELD: u64 = 147
+pub const SLOT_GET_STATIC_CHAR_FIELD: u64 = 148
+pub const SLOT_GET_STATIC_SHORT_FIELD: u64 = 149
+pub const SLOT_GET_STATIC_INT_FIELD: u64 = 150
+pub const SLOT_GET_STATIC_LONG_FIELD: u64 = 151
+pub const SLOT_GET_STATIC_FLOAT_FIELD: u64 = 152
+pub const SLOT_GET_STATIC_DOUBLE_FIELD: u64 = 153
+
+pub const SLOT_NEW_STRING: u64 = 163
+pub const SLOT_GET_STRING_LENGTH: u64 = 164
+pub const SLOT_GET_ARRAY_LENGTH: u64 = 171
+pub const SLOT_NEW_OBJECT_ARRAY: u64 = 172
+pub const SLOT_GET_OBJECT_ARRAY_ELEMENT: u64 = 173
+pub const SLOT_SET_OBJECT_ARRAY_ELEMENT: u64 = 174
+pub const SLOT_GET_STRING_REGION: u64 = 220
+pub const SLOT_NEW_WEAK_GLOBAL_REF: u64 = 226
+pub const SLOT_DELETE_WEAK_GLOBAL_REF: u64 = 227
+pub const SLOT_EXCEPTION_CHECK: u64 = 228
+
+/// 8-byte JNI `jvalue` union slot on 64-bit little-endian targets (`aarch64` / `x86_64`).
+/// Narrower values occupy the low bytes with unused upper bits zeroed.
+@derive(Copy, Eq)
+@repr(C)
+pub struct JValue { priv bits: u64 }
+
+pub fn JValue.from_bool(v: bool) -> JValue {
+    JValue { bits: if v { JNI_TRUE.to_u64() } else { JNI_FALSE.to_u64() } }
+}
+pub fn JValue.from_i8(v: i8) -> JValue { JValue { bits: v.to_u8().to_u64() } }
+pub fn JValue.from_u16(v: u16) -> JValue { JValue { bits: v.to_u64() } }
+pub fn JValue.from_i16(v: i16) -> JValue { JValue { bits: v.to_u16().to_u64() } }
+pub fn JValue.from_i32(v: i32) -> JValue { JValue { bits: v.to_u32().to_u64() } }
+pub fn JValue.from_i64(v: i64) -> JValue { JValue { bits: v.to_u64() } }
+pub fn JValue.from_f32(v: f32) -> JValue { JValue { bits: v.to_bits().to_u64() } }
+pub fn JValue.from_f64(v: f64) -> JValue { JValue { bits: v.to_bits() } }
+pub fn JValue.from_obj(raw: u64) -> JValue { JValue { bits: raw } }
+pub fn JValue.null() -> JValue { JValue { bits: 0 } }
+pub fn JValue.raw(v: JValue) -> u64 { v.bits }
+
+pub fn JValue.as_bool(v: JValue) -> bool { v.bits.to_u8() != JNI_FALSE }
+pub fn JValue.as_i8(v: JValue) -> i8 { v.bits.to_u8().to_i8() }
+pub fn JValue.as_u16(v: JValue) -> u16 { v.bits.to_u16() }
+pub fn JValue.as_i16(v: JValue) -> i16 { v.bits.to_u16().to_i16() }
+pub fn JValue.as_i32(v: JValue) -> i32 { v.bits.to_u32().to_i32() }
+pub fn JValue.as_i64(v: JValue) -> i64 { v.bits.to_i64() }
+pub fn JValue.as_f32(v: JValue) -> f32 { std.f32.from_bits(v.bits.to_u32()) }
+pub fn JValue.as_f64(v: JValue) -> f64 { std.f64.from_bits(v.bits) }
+pub fn JValue.as_obj(v: JValue) -> u64 { v.bits }
+
+/// Sealed indirect vtable dispatch service for JNI 1.6 `JNINativeInterface` calls.
+/// Operations stay package-private so external callers use the checked [[Jni]] layer.
+pub shareable extern service JniCall {
+    @indirect priv fn i32_1(fp: u64, env: u64) -> i32
+    @indirect priv fn i32_2(fp: u64, env: u64, a: u64) -> i32
+    @indirect priv fn i32_1_i32(fp: u64, env: u64, a: i32) -> i32
+    @indirect priv fn i32_2_cstr(fp: u64, env: u64, cls: u64, @ptr msg: [u8]) -> i32
+    @indirect priv fn u8_1(fp: u64, env: u64) -> u8
+    @indirect priv fn u8_3(fp: u64, env: u64, a: u64, b: u64) -> u8
+    @indirect priv fn v_1(fp: u64, env: u64)
+    @indirect priv fn v_2(fp: u64, env: u64, a: u64)
+    @indirect priv fn u64_1(fp: u64, env: u64) -> u64
+    @indirect priv fn u64_2(fp: u64, env: u64, a: u64) -> u64
+    @indirect priv fn u64_2_i32(fp: u64, env: u64, a: u64, i: i32) -> u64
+    @indirect priv fn v_2_i32_u64(fp: u64, env: u64, a: u64, i: i32, v: u64)
+    @indirect priv fn u64_1_cstr(fp: u64, env: u64, @ptr s: [u8]) -> u64
+    @indirect priv fn u64_2_cstr2(fp: u64, env: u64, cls: u64, @ptr name: [u8], @ptr sig: [u8]) -> u64
+    @indirect priv fn object_array(fp: u64, env: u64, count: i32, cls: u64, initial: u64) -> u64
+
+    @indirect priv fn u64_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> u64
+    @indirect priv fn u8_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> u8
+    @indirect priv fn i8_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> i8
+    @indirect priv fn u16_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> u16
+    @indirect priv fn i16_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> i16
+    @indirect priv fn i32_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> i32
+    @indirect priv fn i64_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> i64
+    @indirect priv fn f32_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> f32
+    @indirect priv fn f64_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>) -> f64
+    @indirect priv fn v_call_a(fp: u64, env: u64, target: u64, mid: u64, @ptr args: Option<[JValue]>)
+
+    @indirect priv fn u64_field(fp: u64, env: u64, target: u64, fid: u64) -> u64
+    @indirect priv fn u8_field(fp: u64, env: u64, target: u64, fid: u64) -> u8
+    @indirect priv fn i8_field(fp: u64, env: u64, target: u64, fid: u64) -> i8
+    @indirect priv fn u16_field(fp: u64, env: u64, target: u64, fid: u64) -> u16
+    @indirect priv fn i16_field(fp: u64, env: u64, target: u64, fid: u64) -> i16
+    @indirect priv fn i32_field(fp: u64, env: u64, target: u64, fid: u64) -> i32
+    @indirect priv fn i64_field(fp: u64, env: u64, target: u64, fid: u64) -> i64
+    @indirect priv fn f32_field(fp: u64, env: u64, target: u64, fid: u64) -> f32
+    @indirect priv fn f64_field(fp: u64, env: u64, target: u64, fid: u64) -> f64
+
+    @indirect priv fn put_obj(fp: u64, env: u64, obj: u64, fid: u64, value: u64)
+    @indirect priv fn put_bool(fp: u64, env: u64, obj: u64, fid: u64, value: u8)
+    @indirect priv fn put_i8(fp: u64, env: u64, obj: u64, fid: u64, value: i8)
+    @indirect priv fn put_u16(fp: u64, env: u64, obj: u64, fid: u64, value: u16)
+    @indirect priv fn put_i16(fp: u64, env: u64, obj: u64, fid: u64, value: i16)
+    @indirect priv fn put_i32(fp: u64, env: u64, obj: u64, fid: u64, value: i32)
+    @indirect priv fn put_i64(fp: u64, env: u64, obj: u64, fid: u64, value: i64)
+    @indirect priv fn put_f32(fp: u64, env: u64, obj: u64, fid: u64, value: f32)
+    @indirect priv fn put_f64(fp: u64, env: u64, obj: u64, fid: u64, value: f64)
+
+    @indirect priv fn new_string_utf16(fp: u64, env: u64, @ptr chars: [u16], len: i32) -> u64
+    @indirect priv fn get_string_region(fp: u64, env: u64, s: u64, start: i32, len: i32, @ptr mut out: [u16])
+}
+
+/// Encodes a UTF-8 string into UTF-16 code units, splitting supplementary scalars into surrogate pairs.
+pub fn utf8_to_utf16(s: str) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(s.len())
+    for cp in s.chars() {
+        if cp <= 0xFFFFu32 {
+            out.push(cp.to_u16())
+        } else {
+            let adj = cp - 0x10000u32
+            let hi = (0xD800u32 + (adj >> 10)).to_u16()
+            let lo = (0xDC00u32 + (adj & 0x3FFu32)).to_u16()
+            out.push(hi)
+            out.push(lo)
+        }
+    }
+    out
+}
+
+priv fn push_utf8_scalar(mut out: std.bytes.Bytes, cp: u32) {
+    if cp <= 0x7Fu32 {
+        out.push_byte(cp.to_u8())
+    } else if cp <= 0x7FFu32 {
+        out.push_byte((0xC0u32 | (cp >> 6)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp <= 0xFFFFu32 {
+        out.push_byte((0xE0u32 | (cp >> 12)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        out.push_byte((0xF0u32 | (cp >> 18)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+}
+
+/// Decodes UTF-16 code units to UTF-8, combining valid surrogate pairs and replacing lone surrogates with U+FFFD.
+pub fn utf16_to_utf8(units: [u16]) -> str {
+    let n = units.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let u = units[i].to_u32()
+        if u >= 0xD800u32 && u <= 0xDBFFu32 {
+            if i + 1 < n {
+                let lo = units[i + 1].to_u32()
+                if lo >= 0xDC00u32 && lo <= 0xDFFFu32 {
+                    let cp = 0x10000u32 + ((u - 0xD800u32) << 10) + (lo - 0xDC00u32)
+                    push_utf8_scalar(mut out, cp)
+                    continue(i + 2)
+                }
+            }
+            push_utf8_scalar(mut out, 0xFFFDu32)
+            continue(i + 1)
+        } else if u >= 0xDC00u32 && u <= 0xDFFFu32 {
+            push_utf8_scalar(mut out, 0xFFFDu32)
+            continue(i + 1)
+        } else {
+            push_utf8_scalar(mut out, u)
+            continue(i + 1)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn vtable_slot(env_raw: u64, slot: u64) -> u64 needs { std.Unsafe } fails { JavaError } {
+    if env_raw == 0 { fail JavaError.NullEnv }
+    let table = std.ffi.Ptr.from_raw<u64>(env_raw).read()
+    if table == 0 { fail JavaError.NullEnv }
+    let fp = std.ffi.Ptr.from_raw<u64>(table).read_at(slot)
+    if fp == 0 { fail JavaError.Message { message: "JNI vtable slot is null" } }
+    fp
+}
+
+priv fn to_cstr_bytes(s: str) -> Vec<u8> fails { JavaError } {
+    let bytes: [u8] = s
+    let n = bytes.len()
+    if std.bytes.find_byte(bytes, 0, n, 0) < n {
+        fail JavaError.Message { message: "JNI string contains embedded NUL" }
+    }
+    let out: Vec<u8> = Vec.with_capacity(n + 1)
+    for i in 0..n {
+        let b = bytes[i]
+        // JNI Modified UTF-8 rejects 4-byte UTF-8 scalars (lead byte >= 0xF0).
+        if b >= 0xF0u8 {
+            fail JavaError.Message { message: "JNI Modified UTF-8 rejects supplementary scalar" }
+        }
+        out.push(b)
+    }
+    out.push(0)
+    out
+}
+
+priv fn args_opt(args: [JValue]) -> Option<[JValue]> from args {
+    if args.len() == 0 { .None } else { .Some(args) }
+}
+
+priv fn raw_get_version(env: u64) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_GET_VERSION)?
+    JniCall.i32_1(fp, env)
+}
+
+priv fn raw_exception_check(env: u64) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_EXCEPTION_CHECK)?
+    JniCall.u8_1(fp, env) != JNI_FALSE
+}
+
+priv fn raw_exception_clear(env: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_EXCEPTION_CLEAR)?
+    JniCall.v_1(fp, env)
+}
+
+priv fn raw_exception_occurred(env: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_EXCEPTION_OCCURRED)?
+    JniCall.u64_1(fp, env)
+}
+
+priv fn raw_throw(env: u64, obj: u64) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_THROW)?
+    JniCall.i32_2(fp, env, obj)
+}
+
+priv fn raw_throw_new(env: u64, cls: u64, msg: str) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let c_msg = to_cstr_bytes(msg)?
+    let fp = vtable_slot(env, SLOT_THROW_NEW)?
+    JniCall.i32_2_cstr(fp, env, cls, c_msg)
+}
+
+priv fn raw_find_class(env: u64, name: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let c_name = to_cstr_bytes(name)?
+    let fp = vtable_slot(env, SLOT_FIND_CLASS)?
+    JniCall.u64_1_cstr(fp, env, c_name)
+}
+
+priv fn raw_get_object_class(env: u64, obj: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_GET_OBJECT_CLASS)?
+    JniCall.u64_2(fp, env, obj)
+}
+
+priv fn raw_is_instance_of(env: u64, obj: u64, cls: u64) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_IS_INSTANCE_OF)?
+    JniCall.u8_3(fp, env, obj, cls) != JNI_FALSE
+}
+
+priv fn raw_is_same_object(env: u64, a: u64, b: u64) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_IS_SAME_OBJECT)?
+    JniCall.u8_3(fp, env, a, b) != JNI_FALSE
+}
+
+priv fn raw_lookup_id(env: u64, cls: u64, name: str, sig: str, slot: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let c_name = to_cstr_bytes(name)?
+    let c_sig = to_cstr_bytes(sig)?
+    let fp = vtable_slot(env, slot)?
+    JniCall.u64_2_cstr2(fp, env, cls, c_name, c_sig)
+}
+
+priv fn raw_get_method_id(env: u64, cls: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    raw_lookup_id(env, cls, name, sig, SLOT_GET_METHOD_ID)?
+}
+
+priv fn raw_get_static_method_id(env: u64, cls: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    raw_lookup_id(env, cls, name, sig, SLOT_GET_STATIC_METHOD_ID)?
+}
+
+priv fn raw_get_field_id(env: u64, cls: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    raw_lookup_id(env, cls, name, sig, SLOT_GET_FIELD_ID)?
+}
+
+priv fn raw_get_static_field_id(env: u64, cls: u64, name: str, sig: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    raw_lookup_id(env, cls, name, sig, SLOT_GET_STATIC_FIELD_ID)?
+}
+
+priv fn raw_new_global_ref(env: u64, obj: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_NEW_GLOBAL_REF)?
+    JniCall.u64_2(fp, env, obj)
+}
+
+priv fn raw_delete_global_ref(env: u64, obj: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_DELETE_GLOBAL_REF)?
+    JniCall.v_2(fp, env, obj)
+}
+
+priv fn raw_new_local_ref(env: u64, obj: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_NEW_LOCAL_REF)?
+    JniCall.u64_2(fp, env, obj)
+}
+
+priv fn raw_delete_local_ref(env: u64, obj: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_DELETE_LOCAL_REF)?
+    JniCall.v_2(fp, env, obj)
+}
+
+priv fn raw_new_weak_global_ref(env: u64, obj: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_NEW_WEAK_GLOBAL_REF)?
+    JniCall.u64_2(fp, env, obj)
+}
+
+priv fn raw_delete_weak_global_ref(env: u64, obj: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_DELETE_WEAK_GLOBAL_REF)?
+    JniCall.v_2(fp, env, obj)
+}
+
+priv fn raw_push_local_frame(env: u64, cap: i32) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_PUSH_LOCAL_FRAME)?
+    JniCall.i32_1_i32(fp, env, cap)
+}
+
+priv fn raw_pop_local_frame(env: u64, result: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_POP_LOCAL_FRAME)?
+    JniCall.u64_2(fp, env, result)
+}
+
+priv fn raw_new_object_a(env: u64, cls: u64, mid: u64, args: [JValue]) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_NEW_OBJECT_A)?
+    let ap = args_opt(args)
+    JniCall.u64_call_a(fp, env, cls, mid, ap)
+}
+
+priv fn raw_call_obj_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.u64_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_bool_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.u8_call_a(fp, env, target, mid, ap) != JNI_FALSE
+}
+
+priv fn raw_call_i8_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> i8 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.i8_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_u16_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> u16 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.u16_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_i16_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> i16 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.i16_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_i32_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.i32_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_i64_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> i64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.i64_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_f32_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> f32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.f32_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_f64_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) -> f64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.f64_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_call_void_a(env: u64, target: u64, mid: u64, args: [JValue], slot: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    let ap = args_opt(args)
+    JniCall.v_call_a(fp, env, target, mid, ap)
+}
+
+priv fn raw_get_obj_field(env: u64, target: u64, fid: u64, slot: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.u64_field(fp, env, target, fid)
+}
+
+priv fn raw_get_bool_field(env: u64, target: u64, fid: u64, slot: u64) -> bool needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.u8_field(fp, env, target, fid) != JNI_FALSE
+}
+
+priv fn raw_get_i8_field(env: u64, target: u64, fid: u64, slot: u64) -> i8 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.i8_field(fp, env, target, fid)
+}
+
+priv fn raw_get_u16_field(env: u64, target: u64, fid: u64, slot: u64) -> u16 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.u16_field(fp, env, target, fid)
+}
+
+priv fn raw_get_i16_field(env: u64, target: u64, fid: u64, slot: u64) -> i16 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.i16_field(fp, env, target, fid)
+}
+
+priv fn raw_get_i32_field(env: u64, target: u64, fid: u64, slot: u64) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.i32_field(fp, env, target, fid)
+}
+
+priv fn raw_get_i64_field(env: u64, target: u64, fid: u64, slot: u64) -> i64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.i64_field(fp, env, target, fid)
+}
+
+priv fn raw_get_f32_field(env: u64, target: u64, fid: u64, slot: u64) -> f32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.f32_field(fp, env, target, fid)
+}
+
+priv fn raw_get_f64_field(env: u64, target: u64, fid: u64, slot: u64) -> f64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, slot)?
+    JniCall.f64_field(fp, env, target, fid)
+}
+
+priv fn raw_set_obj_field(env: u64, obj: u64, fid: u64, value: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_OBJECT_FIELD)?
+    JniCall.put_obj(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_bool_field(env: u64, obj: u64, fid: u64, value: bool) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_BOOLEAN_FIELD)?
+    JniCall.put_bool(fp, env, obj, fid, if value { JNI_TRUE } else { JNI_FALSE })
+}
+
+priv fn raw_set_i8_field(env: u64, obj: u64, fid: u64, value: i8) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_BYTE_FIELD)?
+    JniCall.put_i8(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_u16_field(env: u64, obj: u64, fid: u64, value: u16) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_CHAR_FIELD)?
+    JniCall.put_u16(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_i16_field(env: u64, obj: u64, fid: u64, value: i16) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_SHORT_FIELD)?
+    JniCall.put_i16(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_i32_field(env: u64, obj: u64, fid: u64, value: i32) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_INT_FIELD)?
+    JniCall.put_i32(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_i64_field(env: u64, obj: u64, fid: u64, value: i64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_LONG_FIELD)?
+    JniCall.put_i64(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_f32_field(env: u64, obj: u64, fid: u64, value: f32) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_FLOAT_FIELD)?
+    JniCall.put_f32(fp, env, obj, fid, value)
+}
+
+priv fn raw_set_f64_field(env: u64, obj: u64, fid: u64, value: f64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_DOUBLE_FIELD)?
+    JniCall.put_f64(fp, env, obj, fid, value)
+}
+
+priv fn raw_new_string_utf16(env: u64, text: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let units = utf8_to_utf16(text)
+    let len = units.len()
+    if len > std.i32.MAX.to_u64() {
+        fail JavaError.Message { message: "string exceeds JNI jsize limit" }
+    }
+    let fp = vtable_slot(env, SLOT_NEW_STRING)?
+    if len == 0 {
+        let empty: [u16; 1] = [0u16]
+        JniCall.new_string_utf16(fp, env, empty, 0)
+    } else {
+        JniCall.new_string_utf16(fp, env, units, len.to_i32())
+    }
+}
+
+priv fn raw_get_string_length(env: u64, s: u64) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_GET_STRING_LENGTH)?
+    JniCall.i32_2(fp, env, s)
+}
+
+priv fn raw_get_string_region(env: u64, s: u64, start: i32, len: i32, mut out: [u16]) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_GET_STRING_REGION)?
+    JniCall.get_string_region(fp, env, s, start, len, mut out)
+}
+
+priv fn raw_get_array_length(env: u64, arr: u64) -> i32 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_GET_ARRAY_LENGTH)?
+    JniCall.i32_2(fp, env, arr)
+}
+
+priv fn raw_new_object_array(env: u64, count: i32, cls: u64, initial: u64) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_NEW_OBJECT_ARRAY)?
+    JniCall.object_array(fp, env, count, cls, initial)
+}
+
+priv fn raw_get_object_array_element(env: u64, arr: u64, index: i32) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_GET_OBJECT_ARRAY_ELEMENT)?
+    JniCall.u64_2_i32(fp, env, arr, index)
+}
+
+priv fn raw_set_object_array_element(env: u64, arr: u64, index: i32, val: u64) needs { std.Unsafe, JniCall } fails { JavaError } {
+    let fp = vtable_slot(env, SLOT_SET_OBJECT_ARRAY_ELEMENT)?
+    JniCall.v_2_i32_u64(fp, env, arr, index, val)
+}
