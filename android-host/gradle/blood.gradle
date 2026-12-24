@@ -174,14 +174,43 @@ abstract class GenerateBloodRuntime extends DefaultTask {
         file.text = """\
 package com.tns;
 
+import java.lang.ref.PhantomReference;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.util.concurrent.ConcurrentHashMap;
+
 public final class BloodRuntime {
     static {
         System.loadLibrary("${name}");
+        Thread cleaner = new Thread(BloodRuntime::drainQueue, "BloodRuntime-Cleaner");
+        cleaner.setDaemon(true);
+        cleaner.start();
     }
 
     private static final ThreadLocal<Long> PENDING_PTR = new ThreadLocal<>();
+    private static final ReferenceQueue<Object> REF_QUEUE = new ReferenceQueue<>();
+    private static final ConcurrentHashMap<PhantomReference<Object>, Long> LIVE_REFS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, PhantomReference<Object>> BY_PTR = new ConcurrentHashMap<>();
 
     private BloodRuntime() {}
+
+    private static void drainQueue() {
+        while (true) {
+            try {
+                Reference<?> ref = REF_QUEUE.remove();
+                Long ptr = LIVE_REFS.remove(ref);
+                ref.clear();
+                if (ptr != null && ptr != 0L) {
+                    BY_PTR.remove(ptr, ref);
+                    releaseInstance(ptr);
+                }
+            } catch (InterruptedException ignored) {
+                // Keep draining until the process exits.
+            } catch (Throwable ignored) {
+                // Keep the cleaner thread alive if a release callback fails.
+            }
+        }
+    }
 
     public static void setPendingPtr(long ptr) {
         PENDING_PTR.set(ptr);
@@ -196,12 +225,73 @@ public final class BloodRuntime {
         return 0L;
     }
 
+    public static long registerInstance(String bloodType, Object javaThis) {
+        long ptr = initInstance(bloodType, javaThis, takePendingPtr());
+        if (ptr != 0L) {
+            PhantomReference<Object> ref = new PhantomReference<>(javaThis, REF_QUEUE);
+            LIVE_REFS.put(ref, ptr);
+            BY_PTR.put(ptr, ref);
+        }
+        return ptr;
+    }
+
+    public static void release(long ptr) {
+        if (ptr == 0L) {
+            return;
+        }
+        PhantomReference<Object> ref = BY_PTR.remove(ptr);
+        if (ref == null) {
+            return;
+        }
+        Long removed = LIVE_REFS.remove(ref);
+        ref.clear();
+        if (removed != null && removed != 0L) {
+            releaseInstance(removed);
+        }
+    }
+
     public static native long initInstance(String bloodType, Object javaThis, long pendingPtr);
     public static native void callVoid(long ptr, String method, Object... args);
     public static native Object callObject(long ptr, String method, Object... args);
     public static native void releaseInstance(long ptr);
 }
 """
+    }
+}
+
+abstract class GenerateNsBlood extends DefaultTask {
+    @InputFile abstract RegularFileProperty getToolExecutable()
+    @InputDirectory abstract DirectoryProperty getMetadataDir()
+    @InputDirectory abstract DirectoryProperty getAppSrcDir()
+    @InputFiles abstract ConfigurableFileCollection getAppSources()
+    @Input abstract Property<Integer> getMinSdk()
+    @Internal abstract DirectoryProperty getWorkingDir()
+    @OutputDirectory abstract DirectoryProperty getOutBloodDir()
+    @OutputDirectory abstract DirectoryProperty getOutJavaDir()
+    @OutputFile abstract RegularFileProperty getOutKeepRules()
+    @Inject abstract ExecOperations getExec()
+
+    @TaskAction void generate() {
+        def rootDir = workingDir.get().asFile
+        def toolPath = toolExecutable.get().asFile.absolutePath
+        def metaPath = metadataDir.get().asFile.absolutePath
+        def srcPath = appSrcDir.get().asFile.absolutePath
+        def bloodDir = outBloodDir.get().asFile
+        def javaDir = outJavaDir.get().asFile
+        def rulesFile = outKeepRules.get().asFile
+        bloodDir.mkdirs()
+        javaDir.mkdirs()
+        rulesFile.parentFile.mkdirs()
+        exec.exec { spec ->
+            spec.workingDir = rootDir
+            spec.commandLine toolPath,
+                    '--metadata-dir', metaPath,
+                    '--src-dir', srcPath,
+                    '--out-blood-dir', bloodDir.absolutePath,
+                    '--out-java-dir', javaDir.absolutePath,
+                    '--out-keep-rules', rulesFile.absolutePath,
+                    '--min-sdk', minSdk.get().toString()
+        }
     }
 }
 
@@ -235,40 +325,26 @@ def buildNsBloodGen = tasks.register('buildNsBloodGen') {
     }
 }
 
-def outBloodDir = new File(bloodAppDir, 'src/gen')
-def outJavaDir = layout.buildDirectory.dir('generated/ns_sbg')
-def outKeepRules = layout.buildDirectory.file('generated/ns_sbg_rules/ns-keep-rules.pro')
+def genBloodDir = new File(bloodAppDir, 'src/gen')
+def genJavaDir = layout.buildDirectory.dir('generated/ns_sbg')
+def genKeepRules = layout.buildDirectory.file('generated/ns_sbg_rules/ns-keep-rules.pro')
 
-def generateNsBlood = tasks.register('generateNsBlood') {
+def generateNsBlood = tasks.register('generateNsBlood', GenerateNsBlood) {
     group = 'nativescript-blood'
     description = 'Generates Blood bindings, JNI dispatch glue, Java proxies, and R8 keep rules.'
     dependsOn 'generateNsMetadata', buildNsBloodGen
-    inputs.file(bloodGenExe)
-    inputs.dir(layout.buildDirectory.dir('ns-metadata'))
-    inputs.files(fileTree(new File(bloodAppDir, 'src')) {
+    toolExecutable = bloodGenExe
+    metadataDir = layout.buildDirectory.dir('ns-metadata')
+    appSrcDir = new File(bloodAppDir, 'src')
+    appSources.from(fileTree(new File(bloodAppDir, 'src')) {
         include '**/*.blood'
         exclude 'gen/**'
     })
-    outputs.dir(outBloodDir)
-    outputs.dir(outJavaDir)
-    outputs.file(outKeepRules)
-    doLast {
-        def metaDir = layout.buildDirectory.dir('ns-metadata').get().asFile
-        def javaDir = outJavaDir.get().asFile
-        def rulesFile = outKeepRules.get().asFile
-        outBloodDir.mkdirs()
-        javaDir.mkdirs()
-        rulesFile.parentFile.mkdirs()
-        project.exec { spec ->
-            spec.workingDir = bloodRoot
-            spec.commandLine bloodGenExe.absolutePath,
-                    '--metadata-dir', metaDir.absolutePath,
-                    '--src-dir', new File(bloodAppDir, 'src').absolutePath,
-                    '--out-blood-dir', outBloodDir.absolutePath,
-                    '--out-java-dir', javaDir.absolutePath,
-                    '--out-keep-rules', rulesFile.absolutePath
-        }
-    }
+    minSdk = android.defaultConfig.minSdk
+    workingDir = bloodRoot
+    outBloodDir = genBloodDir
+    outJavaDir = genJavaDir
+    outKeepRules = genKeepRules
 }
 
 def stagingWsDir = layout.buildDirectory.dir('blood-workspace')
@@ -333,12 +409,12 @@ def generateBloodRuntime = tasks.register('generateBloodRuntime', GenerateBloodR
 
 androidComponents {
     onVariants(selector().all()) { variant ->
-        variant.proguardFiles.add(generateNsBlood.flatMap { outKeepRules })
+        variant.proguardFiles.add(generateNsBlood.flatMap { it.outKeepRules })
     }
 }
 
 android.sourceSets.main.java.srcDir(generateBloodRuntime.flatMap { it.outputDir })
-android.sourceSets.main.java.srcDir(outJavaDir)
+android.sourceSets.main.java.srcDir(genJavaDir)
 tasks.withType(JavaCompile).configureEach { dependsOn generateNsBlood, generateBloodRuntime }
 tasks.matching { it.name ==~ /merge\w*JniLibFolders|lintVitalAnalyze\w*|generate\w*LintVital\w*/ }
         .configureEach { dependsOn bloodBuildAndroid, generateNsBlood, generateBloodRuntime }

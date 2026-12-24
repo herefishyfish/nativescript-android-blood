@@ -22,11 +22,28 @@ pub struct OverrideSpec {
     pub call_super: Option<ns.sbg.CallSuper>,
 }
 
+@derive(Copy, Eq, Show)
+pub enum RefFieldKind {
+    Weak,
+    Global,
+    OptionWeak,
+    OptionGlobal,
+}
+
+pub struct RefField {
+    pub name: str,
+    pub kind: RefFieldKind,
+}
+
 pub struct ExtendedSpec {
     pub blood_namespace: str,
     pub blood_type: str,
     pub base_java: str,
     pub has_default: bool,
+    pub has_on_release: bool,
+    pub on_release_mut: bool,
+    pub on_release_needs_jni: bool,
+    pub ref_fields: Vec<RefField>,
     pub overrides: Vec<OverrideSpec>,
 }
 
@@ -36,6 +53,7 @@ pub struct SourceScan {
     pub identifiers: Set<str>,
     pub extended: Vec<ExtendedSpec>,
     priv default_keys: Set<str>,
+    priv on_release_fns: Map<str, (bool, bool)>,
     priv companion_fns: Map<str, Vec<OverrideSpec>>,
     priv pending_declared: Vec<Vec<DeclaredOverride>>,
 }
@@ -391,6 +409,68 @@ priv fn unwrap_option_type(ty: str) -> (bool, str) {
     }
 }
 
+priv fn classify_ref_field(ty: str) -> Option<RefFieldKind> {
+    let (is_opt, inner) = unwrap_option_type(ty)
+    let is_weak = inner == "WeakRef" || inner == "ns.android.runtime.WeakRef"
+    let is_global = inner == "GlobalRef" || inner == "ns.android.runtime.GlobalRef"
+    if is_weak {
+        if is_opt { .Some(.OptionWeak) } else { .Some(.Weak) }
+    } else if is_global {
+        if is_opt { .Some(.OptionGlobal) } else { .Some(.Global) }
+    } else {
+        .None
+    }
+}
+
+priv fn parse_field_slice(tokens: [Token], start: u64, end: u64) -> Option<RefField> {
+    let i = start
+    while i < end && (tok_is_ident(tokens, i, "pub") || tok_is_ident(tokens, i, "priv")) {
+        i += 1
+    }
+    let name = tok_ident(tokens, i)?
+    i += 1
+    if !tok_is_punct(tokens, i, ":") {
+        return .None
+    }
+    let ty = join_type_tokens(tokens, i + 1, end)
+    let kind = classify_ref_field(ty)?
+    .Some(RefField { name: move name, kind })
+}
+
+priv fn parse_struct_ref_fields(tokens: [Token], open_brace: u64) -> Vec<RefField> {
+    let out: Vec<RefField> = []
+    let close = skip_balanced_braces(tokens, open_brace)
+    if close >= tokens.len() {
+        return out
+    }
+    let fstart = open_brace + 1
+    let angle = 0u64
+    let bracket = 0u64
+    let paren = 0u64
+    for k in (open_brace + 1)..close {
+        if tok_is_punct(tokens, k, "<") { angle += 1 }
+        else if tok_is_punct(tokens, k, ">") && angle > 0 { angle -= 1 }
+        else if tok_is_punct(tokens, k, "[") { bracket += 1 }
+        else if tok_is_punct(tokens, k, "]") && bracket > 0 { bracket -= 1 }
+        else if tok_is_punct(tokens, k, "(") { paren += 1 }
+        else if tok_is_punct(tokens, k, ")") && paren > 0 { paren -= 1 }
+        else if tok_is_punct(tokens, k, ",") && angle == 0 && bracket == 0 && paren == 0 {
+            if k > fstart {
+                if parse_field_slice(tokens, fstart, k) is .Some(rf) {
+                    out.push(move rf)
+                }
+            }
+            fstart = k + 1
+        }
+    }
+    if close > fstart {
+        if parse_field_slice(tokens, fstart, close) is .Some(rf) {
+            out.push(move rf)
+        }
+    }
+    out
+}
+
 priv fn join_type_tokens(tokens: [Token], start: u64, end: u64) -> str {
     let out = ""
     for k in start..end {
@@ -626,6 +706,7 @@ pub fn SourceScan.new() -> SourceScan {
         identifiers: Set.new(),
         extended: [],
         default_keys: Set.new(),
+        on_release_fns: Map.new(),
         companion_fns: Map.new(),
         pending_declared: [],
     }
@@ -723,11 +804,20 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                 if tok_ident(tokens, i + 1) is .Some(struct_name) {
                     scan.identifiers.insert(struct_name.clone())
                     if std.mem.take(mut pending_extend) is .Some(base_java) {
+                        let ref_fields = if tok_is_punct(tokens, i + 2, "{") {
+                            parse_struct_ref_fields(tokens, i + 2)
+                        } else {
+                            []
+                        }
                         scan.extended.push(ExtendedSpec {
                             blood_namespace: cur_ns.clone(),
                             blood_type: move struct_name,
                             base_java: move base_java,
                             has_default: false,
+                            has_on_release: false,
+                            on_release_mut: false,
+                            on_release_needs_jni: false,
+                            ref_fields: move ref_fields,
                             overrides: [],
                         })
                         scan.pending_declared.push(std.mem.take(mut pending_overrides))
@@ -752,6 +842,8 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     if hdr.blood_method == "default" && hdr.param_count_total == 0 {
                         scan.default_keys.insert(spec_key(cur_ns, hdr.blood_type))
                         scan.default_keys.insert(hdr.blood_type.clone())
+                    } else if hdr.blood_method == "on_release" && hdr.param_count_total == 1 {
+                        scan.on_release_fns.insert(spec_key(cur_ns, hdr.blood_type), (hdr.self_is_mut, hdr.needs_jni))
                     }
                     let key = fn_key(cur_ns, hdr.blood_type, hdr.blood_method)
                     let ov = OverrideSpec {
@@ -813,6 +905,11 @@ pub fn SourceScan.finalize(mut scan: SourceScan) fails { BindgenError } {
         let ty = scan.extended[idx].blood_type.clone()
         if scan.default_keys.contains(key) || scan.default_keys.contains(ty) {
             scan.extended[idx].has_default = true
+        }
+        if scan.on_release_fns.get_view(key) is .Some(rel_info) {
+            scan.extended[idx].has_on_release = true
+            scan.extended[idx].on_release_mut = rel_info.0
+            scan.extended[idx].on_release_needs_jni = rel_info.1
         }
         if idx < declared_lists.len() {
             for decl in declared_lists[idx] {

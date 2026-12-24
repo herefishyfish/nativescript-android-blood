@@ -44,8 +44,8 @@ Gradle runs these steps in order:
 1. `extractNsMetadataGenerator` downloads `@nativescript/android` from npm and verifies `android-metadata-generator.jar` against the SHA-256 hash in `android-host/gradle.properties`.
 2. `generateNsMetadata` writes `treeNodeStream.dat`, `treeStringsStream.dat`, `treeValueStream.dat`, and `nsClassFacts.tsv` into `android-host/app/build/ns-metadata`.
 3. `buildNsBloodGen` compiles `ns.blood.gen.main` into `android-host/build/ns-tools/ns-blood-gen` (`ns-blood-gen.exe` on Windows).
-4. `generateNsBlood` scans `examples/hello-blood-activity/src` and writes `examples/hello-blood-activity/src/gen/bindings.blood`, `examples/hello-blood-activity/src/gen/dispatch.blood`, Java proxies under `android-host/app/build/generated/ns_sbg`, and R8 rules at `android-host/app/build/generated/ns_sbg_rules/ns-keep-rules.pro`.
-5. `generateBloodRuntime` writes `com/tns/BloodRuntime.java` to load `libhello_blood_activity.so`.
+4. `generateNsBlood` scans `examples/hello-blood-activity/src` with `--min-sdk` set to `android.defaultConfig.minSdk` and writes `examples/hello-blood-activity/src/gen/bindings.blood`, `examples/hello-blood-activity/src/gen/dispatch.blood`, Java proxies under `android-host/app/build/generated/ns_sbg`, and R8 rules at `android-host/app/build/generated/ns_sbg_rules/ns-keep-rules.pro`.
+5. `generateBloodRuntime` writes `com/tns/BloodRuntime.java`, which loads `libhello_blood_activity.so`, registers proxies with a `PhantomReference` cleaner thread, and exposes `BloodRuntime.release(long)`.
 6. `bloodBuildAndroid` stages `packages/ns-android-runtime` and `examples/hello-blood-activity` into `android-host/app/build/blood-workspace` and runs `blood build hello_blood_activity --target android-arm64 --emit cdylib --release` to write `android-host/app/src/main/jniLibs/arm64-v8a/libhello_blood_activity.so`.
 7. The Android Gradle plugin compiles Java, runs R8 on release builds, and packages the APK under `android-host/app/build/outputs/apk`.
 
@@ -112,9 +112,30 @@ Add `pub fn TypeName.default() -> TypeName` when Java instantiates the proxy dir
 
 Void overrides call `super` before invoking Blood. Pass a mode or explicit JNI signature in `@java.override`, such as `@java.override(on_size_changed: "after")`, `@java.override(on_create: "never")`, or `@java.override(on_size_changed: "onSizeChanged(IIII)V|after")`. List all overrides for a struct in a single `@java.override(...)` attribute.
 
+For each non-abstract override on a Java class, `ns-android-bindgen` emits a `TypeName.super_<method>(this, ...)` helper backed by JNI `CallNonvirtual*MethodA`. Set the override mode to `"never"` when you want to call `super_<method>` yourself or inspect a non-void return value from `super`.
+
 Because Blood has no automatic superclass coercion, call generated helpers such as `this.as_context()` and `label.as_view()` when passing a subclass to a method that expects a base type.
 
 Hold back-references from listeners to views with `WeakRef` (`label.downgrade()?`). A strong reference cycle between a view and its listener prevents both from being freed.
+
+Generated proxies register themselves with `com.tns.BloodRuntime.registerInstance`, which tracks each proxy with a `PhantomReference` and a daemon `ReferenceQueue` cleaner thread instead of Java `finalize()`. Call `com.tns.BloodRuntime.release(proxy.__bloodHandle())` to release a proxy immediately. When `releaseInstance` runs, it invokes an optional `pub fn TypeName.on_release(mut item: TypeName)` hook (or non-`mut`), deletes every `WeakRef`, `GlobalRef`, `Option<WeakRef>`, and `Option<GlobalRef>` field on the struct, deletes the proxy `this_weak` reference, and retires the `std.hot` box.
+
+`ns-blood-gen` accepts `--min-sdk <N>` (default `28`). When `nsClassFacts.tsv` records a `since` level above `min_sdk` for a class, method, field, or `super_<method>` helper, `ns-android-bindgen` adds `android.api.Api<N>` to the generated `needs` clause and calls `Api<N>.level()` at entry. Wrap calls to gated APIs with `android.api.Check<N>`:
+
+```blood
+let api_tag = try {
+	provide { android.api.Check33 } {
+		let _ = this.get_on_back_invoked_dispatcher()?
+		"API 33+ verified"
+	}
+} catch {
+	android.api.ApiUnavailable { .. } => "API 28-32"
+	ns.android.runtime.JavaError.NullEnv
+	| ns.android.runtime.JavaError.NullRef { .. }
+	| ns.android.runtime.JavaError.Exception { .. }
+	| ns.android.runtime.JavaError.Message { .. } => "API 28-32"
+}
+```
 
 ## Differences from nativescript-android-rust
 
@@ -128,6 +149,6 @@ This repository ports the architecture of `nativescript-android-rust` to Blood w
 
 ## Limitations
 
-- Blood code cannot invoke `super` directly or read the return value of an overridden `super` call.
-- Proxies release their `std.hot` handles from Java `finalize()`, so cleanup waits for garbage collection.
-- Generated bindings do not gate calls by Android API level. Calling a method absent on the running device fails at runtime.
+- Without an explicit `BloodRuntime.release(proxy.__bloodHandle())` call, proxy cleanup runs when Java garbage collection enqueues the `PhantomReference` on the `BloodRuntime-Cleaner` thread.
+- Generated API-level gates cover `android.api.Api29` through `android.api.Api36`. Members marked above API 36 clamp to `Api36`.
+- The Gradle build targets `arm64-v8a` only.

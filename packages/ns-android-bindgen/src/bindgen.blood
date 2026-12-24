@@ -37,6 +37,7 @@ priv struct MethodEntry {
 priv struct ResolvedOverride {
     spec: OverrideSpec,
     method: ns.sbg.OverriddenMethod,
+    declaring_id: u32,
     params_java: Vec<ns.android.metadata.JType>,
     ret_java: Option<ns.android.metadata.JType>,
 }
@@ -541,12 +542,68 @@ priv fn is_text_param(ty: ns.android.metadata.JType) -> bool {
     }
 }
 
+priv fn max_u32(a: u32, b: u32) -> u32 {
+    if a >= b { a } else { b }
+}
+
+priv fn api_gate(since: u32, min_sdk: u32) -> Option<u32> {
+    if since <= min_sdk {
+        return .None
+    }
+    let clamped = if since < 29u32 {
+        29u32
+    } else if since > 36u32 {
+        36u32
+    } else {
+        since
+    }
+    .Some(clamped)
+}
+
+priv fn needs_clause(gate: Option<u32>) -> str {
+    match gate {
+        .Some(lvl) => "needs { ns.android.runtime.Jni, android.api.Api$lvl }",
+        .None => "needs { ns.android.runtime.Jni }",
+    }
+}
+
+priv fn emit_api_gate_stmt(mut out: str, gate: Option<u32>) {
+    if gate is .Some(lvl) {
+        out.push("    let _ = android.api.Api$lvl.level()\n")
+    }
+}
+
+priv fn method_api_gate(
+    m: ns.android.metadata.Metadata,
+    class_id: u32,
+    info: ns.android.metadata.MethodInfo,
+    min_sdk: u32,
+) -> Option<u32> {
+    let key = "${info.name}${info.jni_signature}"
+    let since = max_u32(m.class_since(class_id), m.method_since(class_id, key))
+    since = max_u32(since, m.method_since(info.class_id, key))
+    since = max_u32(since, m.method_since(info.declaring_id, key))
+    api_gate(since, min_sdk)
+}
+
+priv fn field_api_gate(
+    m: ns.android.metadata.Metadata,
+    class_id: u32,
+    f: ns.android.metadata.FieldInfo,
+    min_sdk: u32,
+) -> Option<u32> {
+    let since = max_u32(m.class_since(class_id), m.field_since(class_id, f.name))
+    since = max_u32(since, m.field_since(f.declaring_id, f.name))
+    api_gate(since, min_sdk)
+}
+
 priv fn emit_method_fn(
     mut out: str,
     owner_jni: str,
     owner_type: str,
     bname: str,
     info: ns.android.metadata.MethodInfo,
+    gate: Option<u32>,
 ) {
     let cls_lit = blood_str_literal(owner_jni)
     let meth_lit = blood_str_literal(info.name)
@@ -570,7 +627,8 @@ priv fn emit_method_fn(
         }
     }
 
-    out.push("pub fn $owner_type.$bname(${std.text.join(params, ", ")})$ret_str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("pub fn $owner_type.$bname(${std.text.join(params, ", ")})$ret_str ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+    emit_api_gate_stmt(mut out, gate)
     let jvals: Vec<str> = []
     for i in 0..info.signature.params.len() {
         let p = info.signature.params[i]
@@ -620,6 +678,7 @@ priv fn emit_class(
     jni_name: str,
     entry: BindingEntry,
     mut name_cache: Map<str, ClassNames>,
+    min_sdk: u32,
 ) {
     let cid = entry.class_id
     let ty = type_name(jni_name)
@@ -685,7 +744,8 @@ priv fn emit_class(
         used.insert(bname.clone())
         let mkey = method_key(me.info.name, me.info.signature.params_descriptor())
         emitted_keys.insert(move mkey)
-        emit_method_fn(mut out, jni_name, ty, bname, me.info)
+        let gate = method_api_gate(m, cid, me.info, min_sdk)
+        emit_method_fn(mut out, jni_name, ty, bname, me.info, gate)
     }
 
     // Emit inherited non-constructor instance methods because Blood has no Deref coercion.
@@ -708,7 +768,8 @@ priv fn emit_class(
             }
             emitted_keys.insert(move mkey)
             used.insert(me.blood_name.clone())
-            emit_method_fn(mut out, jni_name, ty, me.blood_name, me.info)
+            let gate = method_api_gate(m, cid, me.info, min_sdk)
+            emit_method_fn(mut out, jni_name, ty, me.blood_name, me.info, gate)
         }
     }
 
@@ -730,7 +791,9 @@ priv fn emit_class(
         let sfx = jni_call_suffix(f.value_type)
         let rty = blood_ret_type(f.value_type)
         let what_lit = blood_str_literal("$ty.$fname")
-        out.push("pub fn $ty.$fname() -> $rty needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        let gate = field_api_gate(m, cid, f, min_sdk)
+        out.push("pub fn $ty.$fname() -> $rty ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+        emit_api_gate_stmt(mut out, gate)
         let call = "ns.android.runtime.Jni.get_static_field_$sfx($cls_lit, $f_lit, $d_lit)"
         emit_ret_conversion(mut out, f.value_type, call, what_lit)
         out.push("}\n")
@@ -750,7 +813,9 @@ priv fn emit_class(
         let sfx = jni_call_suffix(f.value_type)
         let rty = blood_ret_type(f.value_type)
         let what_lit = blood_str_literal("$ty.$fname")
-        out.push("pub fn $ty.$fname(obj: $ty) -> $rty needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        let gate = field_api_gate(m, cid, f, min_sdk)
+        out.push("pub fn $ty.$fname(obj: $ty) -> $rty ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+        emit_api_gate_stmt(mut out, gate)
         let call = "ns.android.runtime.Jni.get_field_$sfx($cls_lit, obj.raw, $f_lit, $d_lit)"
         emit_ret_conversion(mut out, f.value_type, call, what_lit)
         out.push("}\n")
@@ -759,7 +824,8 @@ priv fn emit_class(
             if !used.contains(sname) {
                 used.insert(sname.clone())
                 let pty = blood_param_type(f.value_type)
-                out.push("pub fn $ty.$sname(obj: $ty, value: $pty) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+                out.push("pub fn $ty.$sname(obj: $ty, value: $pty) ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+                emit_api_gate_stmt(mut out, gate)
                 if is_text_param(f.value_type) {
                     out.push("    let s0 = ns.android.runtime.Jni.new_string(value)?\n")
                     out.push("    defer ns.android.runtime.Jni.delete_local_ref(s0)\n")
@@ -776,7 +842,7 @@ priv fn emit_class(
     out.push("\n")
 }
 
-priv fn emit_bindings(m: ns.android.metadata.Metadata, classes: Map<str, BindingEntry>) -> str {
+priv fn emit_bindings(m: ns.android.metadata.Metadata, classes: Map<str, BindingEntry>, min_sdk: u32) -> str {
     let by_ns: Map<str, Vec<(str, BindingEntry)>> = Map.new()
     classes.for_each { jni, entry =>
         let ns = namespace_path(jni)
@@ -802,7 +868,7 @@ priv fn emit_bindings(m: ns.android.metadata.Metadata, classes: Map<str, Binding
             }
             sorted.sort_by_key { p => p.0.clone() }
             for pair in sorted {
-                emit_class(mut out, m, classes, pair.0, pair.1, mut name_cache)
+                emit_class(mut out, m, classes, pair.0, pair.1, mut name_cache, min_sdk)
             }
         }
     }
@@ -987,6 +1053,7 @@ priv fn resolve_override(
             is_abstract,
             call_super,
         },
+        declaring_id: chosen.declaring_id,
         params_java: chosen.signature.params.clone(),
         ret_java: chosen.signature.ret.clone(),
     }
@@ -1064,6 +1131,10 @@ priv fn resolve_extended(
                 blood_type: ext.blood_type.clone(),
                 base_java: ext.base_java.clone(),
                 has_default: ext.has_default,
+                has_on_release: ext.has_on_release,
+                on_release_mut: ext.on_release_mut,
+                on_release_needs_jni: ext.on_release_needs_jni,
+                ref_fields: ext.ref_fields.clone(),
                 overrides: [],
             },
             base_jni: move base_jni,
@@ -1219,7 +1290,166 @@ priv fn emit_dispatch_call_arm(
     out.push("                }\n")
 }
 
-priv fn emit_dispatch(src: SourceScan, resolved: Vec<ResolvedClass>) -> str {
+priv fn super_param_is_text(jty: ns.android.metadata.JType, p: ParsedParam) -> bool {
+    match jty {
+        .Class { jni_name, .. } => {
+            jni_name == "java/lang/String" ||
+            (jni_name == "java/lang/CharSequence" && simple_blood_type(p.type_str) == "str")
+        }
+        _ => false,
+    }
+}
+
+priv fn super_param_blood_type(jty: ns.android.metadata.JType, p: ParsedParam) -> str {
+    let base = match jty {
+        .Primitive(prim) => primitive_blood_type(prim),
+        .Class { jni_name, .. } => {
+            if jni_name == "java/lang/String" {
+                "str"
+            } else if jni_name == "java/lang/CharSequence" {
+                if simple_blood_type(p.type_str) == "str" { "str" } else { "ns.android.runtime.JavaObject" }
+            } else if jni_name == "java/lang/Object" {
+                "ns.android.runtime.JavaObject"
+            } else {
+                full_blood_path(jni_name)
+            }
+        }
+        .Array { .. } | .Unknown => "ns.android.runtime.JavaObject",
+    }
+    if p.is_option && !(jty is .Primitive(_)) {
+        "Option<$base>"
+    } else {
+        base
+    }
+}
+
+priv fn pick_super_name(mut used: Set<str>, rov: ResolvedOverride) -> str {
+    let plain = "super_${rov.spec.blood_method}"
+    if !used.contains(plain) {
+        used.insert(plain.clone())
+        return plain
+    }
+    let suffixed = plain.clone()
+    for p in rov.params_java {
+        suffixed.push("_")
+        suffixed.push(overload_suffix(p))
+    }
+    if !used.contains(suffixed) {
+        used.insert(suffixed.clone())
+        return suffixed
+    }
+    loop (n: u64 = 2) {
+        let candidate = "${suffixed}_$n"
+        if !used.contains(candidate) {
+            used.insert(candidate.clone())
+            return candidate
+        }
+        continue(n + 1)
+    }
+}
+
+priv fn emit_super_method(
+    mut out: str,
+    m: ns.android.metadata.Metadata,
+    qtype: str,
+    rc: ResolvedClass,
+    rov: ResolvedOverride,
+    helper_name: str,
+    min_sdk: u32,
+) {
+    let base_path = full_blood_path(rc.base_jni)
+    let base_lit = blood_str_literal(rc.base_jni)
+    let meth_lit = blood_str_literal(rov.method.name)
+    let sig_lit = blood_str_literal(rov.method.signature)
+    let what_lit = blood_str_literal("$qtype.$helper_name")
+    let key = "${rov.method.name}${rov.method.signature}"
+    let since = max_u32(m.class_since(rc.base_id), max_u32(m.method_since(rc.base_id, key), m.method_since(rov.declaring_id, key)))
+    let gate = api_gate(since, min_sdk)
+
+    let params: Vec<str> = ["this: $base_path"]
+    for i in 0..rov.params_java.len() {
+        let pty = super_param_blood_type(rov.params_java[i], rov.spec.params[i])
+        params.push("a$i: $pty")
+    }
+    let ret_str = match rov.ret_java {
+        .Some(rty) => {
+            let base_ret = blood_ret_type(rty)
+            if rov.spec.ret_is_option && !(rty is .Primitive(_)) {
+                " -> Option<$base_ret>"
+            } else {
+                " -> $base_ret"
+            }
+        }
+        .None => "",
+    }
+
+    out.push("pub fn $qtype.$helper_name(${std.text.join(params, ", ")})$ret_str ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+    emit_api_gate_stmt(mut out, gate)
+
+    let jvals: Vec<str> = []
+    for i in 0..rov.params_java.len() {
+        let jty = rov.params_java[i]
+        let p = rov.spec.params[i]
+        if super_param_is_text(jty, p) {
+            if p.is_option {
+                out.push("    let s$i = match a$i {\n")
+                out.push("        .Some(v) => ns.android.runtime.Jni.new_string(v)?,\n")
+                out.push("        .None => 0u64,\n")
+                out.push("    }\n")
+                out.push("    defer { if s$i != 0u64 { ns.android.runtime.Jni.delete_local_ref(s$i) } }\n")
+            } else {
+                out.push("    let s$i = ns.android.runtime.Jni.new_string(a$i)?\n")
+                out.push("    defer ns.android.runtime.Jni.delete_local_ref(s$i)\n")
+            }
+            jvals.push("ns.android.runtime.JValue.from_obj(s$i)")
+        } else if p.is_option && !(jty is .Primitive(_)) {
+            jvals.push("if a$i is .Some(v) { ns.android.runtime.JValue.from_obj(v.raw) } else { ns.android.runtime.JValue.null() }")
+        } else {
+            jvals.push(jvalue_ctor(jty, "a$i"))
+        }
+    }
+    let args_arr = "[${std.text.join(jvals, ", ")}]"
+
+    match rov.ret_java {
+        .None => {
+            out.push("    ns.android.runtime.Jni.call_nonvirtual_void($base_lit, this.raw, $meth_lit, $sig_lit, $args_arr)?\n")
+        }
+        .Some(rty) => {
+            let sfx = jni_call_suffix(rty)
+            let call = "ns.android.runtime.Jni.call_nonvirtual_$sfx($base_lit, this.raw, $meth_lit, $sig_lit, $args_arr)"
+            if rov.spec.ret_is_option && !(rty is .Primitive(_)) {
+                out.push("    let raw = $call?\n")
+                out.push("    if raw == 0u64 {\n")
+                out.push("        .None\n")
+                out.push("    } else {\n")
+                match rty {
+                    .Class { jni_name, .. } if jni_name == "java/lang/String" => {
+                        out.push("        let text = ns.android.runtime.Jni.read_string(raw)?\n")
+                        out.push("        ns.android.runtime.Jni.delete_local_ref(raw)\n")
+                        out.push("        .Some(text)\n")
+                    }
+                    .Class { jni_name, .. } if jni_name != "java/lang/Object" && jni_name != "java/lang/CharSequence" => {
+                        out.push("        .Some(${full_blood_path(jni_name)}.from_raw(raw))\n")
+                    }
+                    _ => {
+                        out.push("        .Some(ns.android.runtime.JavaObject.from_raw(raw))\n")
+                    }
+                }
+                out.push("    }\n")
+            } else {
+                emit_ret_conversion(mut out, rty, call, what_lit)
+            }
+        }
+    }
+    out.push("}\n\n")
+}
+
+priv fn emit_dispatch(
+    m: ns.android.metadata.Metadata,
+    src: SourceScan,
+    resolved: Vec<ResolvedClass>,
+    min_sdk: u32,
+) -> str {
     if resolved.is_empty() {
         return "// Generated by ns-android-bindgen. No @java.extend types found.\n"
     }
@@ -1277,6 +1507,21 @@ priv fn emit_dispatch(src: SourceScan, resolved: Vec<ResolvedClass>) -> str {
         out.push("        }\n")
         out.push("    }\n")
         out.push("}\n\n")
+    }
+
+    for rc in resolved {
+        if rc.is_interface {
+            continue
+        }
+        let qtype = qual_ext_type(app_ns, rc.spec)
+        let used_super: Set<str> = Set.new()
+        for rov in rc.overrides {
+            if rov.method.is_abstract {
+                continue
+            }
+            let helper_name = pick_super_name(mut used_super, rov)
+            emit_super_method(mut out, m, qtype, rc, rov, helper_name, min_sdk)
+        }
     }
 
     out.push("@export(\"JNI_OnLoad\")\n")
@@ -1442,12 +1687,33 @@ priv fn emit_dispatch(src: SourceScan, resolved: Vec<ResolvedClass>) -> str {
     out.push("                match move std.hot.try_box_lease(ptr.to_u64(), NS_INSTANCE_KEY) {\n")
     out.push("                    .Claimed { value } => {\n")
     out.push("                        let (lease, instance) = move value\n")
-    out.push("                        let w = match move instance {\n")
+    out.push("                        match move instance {\n")
     for rc in resolved {
-        out.push("                            .${rc.spec.blood_type} { this_weak: tw, .. } => tw,\n")
+        let qtype = qual_ext_type(app_ns, rc.spec)
+        let needs_value = rc.spec.has_on_release || !rc.spec.ref_fields.is_empty()
+        if needs_value {
+            out.push("                            .${rc.spec.blood_type} { value: v, this_weak: w } => {\n")
+            if rc.spec.has_on_release {
+                let rel_arg = if rc.spec.on_release_mut { "mut v" } else { "v" }
+                out.push("                                $qtype.on_release($rel_arg)\n")
+            }
+            for rf in rc.spec.ref_fields {
+                match rf.kind {
+                    .Weak => out.push("                                ns.android.runtime.Jni.delete_weak_ref(v.${rf.name})\n"),
+                    .Global => out.push("                                ns.android.runtime.Jni.delete_global_ref(v.${rf.name})\n"),
+                    .OptionWeak => out.push("                                if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_weak_ref(r) }\n"),
+                    .OptionGlobal => out.push("                                if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_global_ref(r) }\n"),
+                }
+            }
+            out.push("                                ns.android.runtime.Jni.delete_weak_ref(w)\n")
+            out.push("                            }\n")
+        } else {
+            out.push("                            .${rc.spec.blood_type} { this_weak: w, .. } => {\n")
+            out.push("                                ns.android.runtime.Jni.delete_weak_ref(w)\n")
+            out.push("                            }\n")
+        }
     }
     out.push("                        }\n")
-    out.push("                        ns.android.runtime.Jni.delete_weak_ref(w)\n")
     out.push("                        std.hot.box_retire(move lease)\n")
     out.push("                    }\n")
     out.push("                    .Invalid => ()\n")
@@ -1465,6 +1731,7 @@ pub fn generate(
     m: ns.android.metadata.Metadata,
     extra_patterns: Vec<str>,
     src: SourceScan,
+    min_sdk: u32,
 ) -> GeneratedOutput fails { BindgenError } {
     let classes: Map<str, BindingEntry> = Map.new()
     for pattern in extra_patterns {
@@ -1476,8 +1743,8 @@ pub fn generate(
 
     let (resolved, manifest) = resolve_extended(m, src)?
     GeneratedOutput {
-        bindings_blood: emit_bindings(m, classes),
-        dispatch_blood: emit_dispatch(src, resolved),
+        bindings_blood: emit_bindings(m, classes, min_sdk),
+        dispatch_blood: emit_dispatch(m, src, resolved, min_sdk),
         manifest: move manifest,
         keep_rules: emit_keep_rules(classes),
     }

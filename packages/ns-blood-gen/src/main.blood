@@ -8,6 +8,7 @@ priv struct CliConfig {
     out_java_dir: str,
     out_keep_rules: str,
     classes: Vec<str>,
+    min_sdk: u32,
 }
 
 priv enum CliError {
@@ -35,6 +36,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig fails { CliError } {
     let out_java_dir = ""
     let out_keep_rules = ""
     let classes: Vec<str> = []
+    let min_sdk = 28u32
     let i = 0u64
     while i < args.len() {
         let flag = args[i]
@@ -53,6 +55,17 @@ priv fn parse_args(args: Vec<str>) -> CliConfig fails { CliError } {
                     classes.push(p.clone())
                 }
             }
+            "--min-sdk" => {
+                let parsed = std.num.parse_u64(val) catch {
+                    std.Malformed { .. } | std.Overflow { .. } => {
+                        fail .Message { message: "invalid --min-sdk value: $val" }
+                    }
+                }
+                if parsed == 0u64 || parsed > 4294967295u64 {
+                    fail .Message { message: "invalid --min-sdk value: $val" }
+                }
+                min_sdk = parsed.to_u32()
+            }
             _ => fail .Message { message: "unknown argument: $flag" },
         }
         i += 2
@@ -69,6 +82,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig fails { CliError } {
         out_java_dir: move out_java_dir,
         out_keep_rules: move out_keep_rules,
         classes: move classes,
+        min_sdk,
     }
 }
 
@@ -128,7 +142,7 @@ priv fn run(cfg: CliConfig) needs { std.sys.Fs } fails { CliError } {
     let scan = ns.android.bindgen.SourceScan.from_dir(cfg.src_dir) catch {
         err => fail .Message { message: format_bindgen_err(err) },
     }
-    let out = ns.android.bindgen.generate(metadata, cfg.classes, scan) catch {
+    let out = ns.android.bindgen.generate(metadata, cfg.classes, scan, cfg.min_sdk) catch {
         err => fail .Message { message: format_bindgen_err(err) },
     }
 

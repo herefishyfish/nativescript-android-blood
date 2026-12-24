@@ -191,7 +191,7 @@ test "generate emits bindings, dispatch, manifest, and keep rules for hello_bloo
         scan.add_source(hello_blood_source())?
         scan.finalize()?
 
-        let out = generate(metadata, [], scan)?
+        let out = generate(metadata, [], scan, 28u32)?
         assert out.bindings_blood.contains("namespace android.widget")
         assert out.bindings_blood.contains("namespace android.view_")
         assert out.bindings_blood.contains("pub struct TextView { pub raw: u64 }")
@@ -208,6 +208,9 @@ test "generate emits bindings, dispatch, manifest, and keep rules for hello_bloo
         assert !out.bindings_blood.contains("java.lang.CharSequence")
 
         assert out.dispatch_blood.contains("priv enum NsProxyInstance")
+        assert out.dispatch_blood.contains("pub fn MainActivity.super_on_create(this: android.app.Activity, a0: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
+        assert out.dispatch_blood.contains("ns.android.runtime.Jni.call_nonvirtual_void(\"android/app/Activity\", this.raw, \"onCreate\", \"(Landroid/os/Bundle;)V\", [if a0 is .Some(v) { ns.android.runtime.JValue.from_obj(v.raw) } else { ns.android.runtime.JValue.null() }])?")
+        assert out.dispatch_blood.contains("ns.android.runtime.Jni.delete_weak_ref(v.label_weak)")
         assert out.dispatch_blood.contains("pub fn MainActivity.into_java(move item: MainActivity)")
         assert out.dispatch_blood.contains("pub fn CountTaps.into_java(move item: CountTaps)")
         assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_initInstance")
@@ -239,22 +242,22 @@ test "override resolution rejects bad names, final classes, final methods, and i
         let bad_method = SourceScan.new()
         bad_method.add_source("namespace t\n@java.extend(\"android.app.Activity\")\n@java.override(on_craete)\npub struct A {}\npub fn A.on_craete(a: A) {}\n")?
         bad_method.finalize()?
-        assert (try generate(metadata, [], bad_method)).is_err()
+        assert (try generate(metadata, [], bad_method, 28u32)).is_err()
 
         let final_cls = SourceScan.new()
         final_cls.add_source("namespace t\n@java.extend(\"android.os.Bundle\")\npub struct B {}\n")?
         final_cls.finalize()?
-        assert (try generate(metadata, [], final_cls)).is_err()
+        assert (try generate(metadata, [], final_cls, 28u32)).is_err()
 
         let final_meth = SourceScan.new()
         final_meth.add_source("namespace t\n@java.extend(\"android.app.Activity\")\n@java.override(run_on_ui_thread)\npub struct C {}\npub fn C.run_on_ui_thread(c: C, r: java.lang.Runnable) {}\n")?
         final_meth.finalize()?
-        assert (try generate(metadata, [], final_meth)).is_err()
+        assert (try generate(metadata, [], final_meth, 28u32)).is_err()
 
         let super_abs = SourceScan.new()
         super_abs.add_source("namespace t\n@java.extend(\"android.view.View.OnClickListener\")\n@java.override(on_click: \"after\")\npub struct L {}\npub fn L.on_click(l: L, v: android.view_.View) {}\n")?
         super_abs.finalize()?
-        assert (try generate(metadata, [], super_abs)).is_err()
+        assert (try generate(metadata, [], super_abs, 28u32)).is_err()
     }
 }
 
@@ -275,7 +278,7 @@ test "override resolution disambiguates overloads and handles non-void returns" 
         scan.add_source(src)?
         scan.finalize()?
 
-        let out = generate(metadata, [], scan)?
+        let out = generate(metadata, [], scan, 28u32)?
         assert out.manifest.classes.len() == 2
         let group = out.manifest.classes[0]
         assert group.methods.len() == 2
@@ -289,5 +292,102 @@ test "override resolution disambiguates overloads and handles non-void returns" 
         assert btn.methods[0].signature == "(Landroid/view/MotionEvent;)Z"
         assert btn.methods[0].call_super == .Never
         assert out.dispatch_blood.contains("ns.android.runtime.Jni.box_bool(ret_val)?")
+        assert out.dispatch_blood.contains("pub fn MyGroup.super_add_view(this: android.view_.ViewGroup, a0: android.view_.View, a1: i32)")
+        assert out.dispatch_blood.contains("pub fn MyGroup.super_add_view_view_layout_params(this: android.view_.ViewGroup, a0: android.view_.View, a1: android.view_.ViewGroup_LayoutParams)")
+        assert out.dispatch_blood.contains("pub fn MyBtn.super_on_touch_event(this: android.widget.Button, a0: android.view_.MotionEvent) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
+        assert out.dispatch_blood.contains("ns.android.runtime.Jni.call_nonvirtual_bool(\"android/widget/Button\", this.raw, \"onTouchEvent\", \"(Landroid/view/MotionEvent;)Z\", [ns.android.runtime.JValue.from_obj(a0.raw)])?")
+    }
+}
+
+test "release cleans ref fields automatically and invokes optional on_release hook" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+        let scan = SourceScan.new()
+        let src = "namespace t\n"
+        src.push("@java.extend(\"android.view.View.OnClickListener\")\n")
+        src.push("@java.override(on_click)\n")
+        src.push("pub struct Holder {\n")
+        src.push("    pub w: WeakRef,\n")
+        src.push("    pub g: ns.android.runtime.GlobalRef,\n")
+        src.push("    pub ow: Option<ns.android.runtime.WeakRef>,\n")
+        src.push("    pub og: Option<GlobalRef>,\n")
+        src.push("    pub taps: u32,\n")
+        src.push("}\n")
+        src.push("pub fn Holder.on_click(mut h: Holder, v: android.view_.View) {}\n")
+        src.push("pub fn Holder.on_release(mut h: Holder) needs { ns.android.runtime.Jni } { h.taps = 0u32 }\n")
+        src.push("@java.extend(\"android.app.Activity\")\n")
+        src.push("@java.override(on_create)\n")
+        src.push("pub struct Plain {}\n")
+        src.push("pub fn Plain.on_create(p: Plain, this: android.app.Activity, state: Option<android.os.Bundle>) {}\n")
+        src.push("pub fn Plain.on_release(p: Plain) {}\n")
+        scan.add_source(src)?
+        scan.finalize()?
+
+        assert scan.extended[0].ref_fields.len() == 4
+        assert scan.extended[0].ref_fields[0].name == "w"
+        assert scan.extended[0].ref_fields[0].kind == .Weak
+        assert scan.extended[0].ref_fields[1].name == "g"
+        assert scan.extended[0].ref_fields[1].kind == .Global
+        assert scan.extended[0].ref_fields[2].name == "ow"
+        assert scan.extended[0].ref_fields[2].kind == .OptionWeak
+        assert scan.extended[0].ref_fields[3].name == "og"
+        assert scan.extended[0].ref_fields[3].kind == .OptionGlobal
+        assert scan.extended[0].has_on_release
+        assert scan.extended[0].on_release_mut
+        assert scan.extended[0].on_release_needs_jni
+
+        assert scan.extended[1].ref_fields.is_empty()
+        assert scan.extended[1].has_on_release
+        assert !scan.extended[1].on_release_mut
+        assert !scan.extended[1].on_release_needs_jni
+
+        let out = generate(metadata, [], scan, 28u32)?
+        let d = out.dispatch_blood
+        let pos_hook = std.text.find(d, "Holder.on_release(mut v)")?
+        let pos_w = std.text.find(d, "ns.android.runtime.Jni.delete_weak_ref(v.w)")?
+        let pos_g = std.text.find(d, "ns.android.runtime.Jni.delete_global_ref(v.g)")?
+        let pos_ow = std.text.find(d, "if v.ow is .Some(r) { ns.android.runtime.Jni.delete_weak_ref(r) }")?
+        let pos_og = std.text.find(d, "if v.og is .Some(r) { ns.android.runtime.Jni.delete_global_ref(r) }")?
+        assert pos_hook < pos_w
+        assert pos_w < pos_g
+        assert pos_g < pos_ow
+        assert pos_ow < pos_og
+        assert d.contains("Plain.on_release(v)")
+        assert d.contains("std.hot.box_retire(move lease)")
+    }
+}
+
+test "generate gates API members above min_sdk and clamps above 36" {
+    provide { std.sys.SystemFs } {
+        let dir = fixture_dir()
+        let nodes = std.sys.Fs.read(std.path.join(dir, "treeNodeStream.dat"))?
+        let strings = std.sys.Fs.read(std.path.join(dir, "treeStringsStream.dat"))?
+        let values = std.sys.Fs.read(std.path.join(dir, "treeValueStream.dat"))?
+        let tsv = "C\tandroid/app/Activity\t33\t\nS\t26\nM\tonCreate(Landroid/os/Bundle;)V\t4\nMS\tonCreate(Landroid/os/Bundle;)V\t33\nMS\tfinish()V\t38\nFS\tRESULT_OK\t31\n"
+        let facts = ns.android.metadata.ClassFacts.parse(tsv)?
+        let base_meta = ns.android.metadata.Metadata.parse(move nodes, move strings, move values)?
+        let meta = ns.android.metadata.Metadata.with_facts(move base_meta, move facts)
+
+        let scan = SourceScan.new()
+        let src = "namespace t\n"
+        src.push("@java.extend(\"android.app.Activity\")\n")
+        src.push("@java.override(on_create: \"never\")\n")
+        src.push("pub struct Act {}\n")
+        src.push("pub fn Act.on_create(mut a: Act, this: android.app.Activity, state: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {}\n")
+        scan.add_source(src)?
+        scan.finalize()?
+
+        let out28 = generate(meta, [], scan, 28u32)?
+        assert out28.bindings_blood.contains("pub fn Activity.on_create(obj: Activity, a0: android.os.Bundle) needs { ns.android.runtime.Jni, android.api.Api33 } fails { ns.android.runtime.JavaError } {\n    let _ = android.api.Api33.level()\n")
+        assert out28.bindings_blood.contains("pub fn Activity.finish(obj: Activity) needs { ns.android.runtime.Jni, android.api.Api36 } fails { ns.android.runtime.JavaError } {\n    let _ = android.api.Api36.level()\n")
+        assert out28.bindings_blood.contains("pub fn Activity.RESULT_OK() -> i32 needs { ns.android.runtime.Jni, android.api.Api31 } fails { ns.android.runtime.JavaError } {\n    let _ = android.api.Api31.level()\n")
+        assert out28.bindings_blood.contains("pub fn Activity.is_finishing(obj: Activity) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
+        assert out28.dispatch_blood.contains("pub fn Act.super_on_create(this: android.app.Activity, a0: Option<android.os.Bundle>) needs { ns.android.runtime.Jni, android.api.Api33 } fails { ns.android.runtime.JavaError } {\n    let _ = android.api.Api33.level()\n")
+
+        let out33 = generate(meta, [], scan, 33u32)?
+        assert out33.bindings_blood.contains("pub fn Activity.on_create(obj: Activity, a0: android.os.Bundle) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
+        assert out33.bindings_blood.contains("pub fn Activity.RESULT_OK() -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
+        assert out33.bindings_blood.contains("pub fn Activity.finish(obj: Activity) needs { ns.android.runtime.Jni, android.api.Api36 } fails { ns.android.runtime.JavaError }")
+        assert out33.dispatch_blood.contains("pub fn Act.super_on_create(this: android.app.Activity, a0: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
     }
 }

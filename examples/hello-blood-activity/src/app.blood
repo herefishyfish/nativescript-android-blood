@@ -1,7 +1,7 @@
 namespace hello_blood
 
 @java.extend("android.app.Activity")
-@java.override(on_create)
+@java.override(on_create: "never")
 pub struct MainActivity {}
 
 pub fn MainActivity.default() -> MainActivity {
@@ -19,8 +19,22 @@ pub fn MainActivity.on_create(
     state: Option<android.os.Bundle>,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = act
-    let _ = state
+    MainActivity.super_on_create(this, state)?
     let ctx = this.as_context()
+
+    let api_tag = try {
+        provide { android.api.Check33 } {
+            let _ = this.get_on_back_invoked_dispatcher()?
+            "API 33+ verified"
+        }
+    } catch {
+        android.api.ApiUnavailable { .. } => "API 28-32"
+        ns.android.runtime.JavaError.NullEnv
+        | ns.android.runtime.JavaError.NullRef { .. }
+        | ns.android.runtime.JavaError.Exception { .. }
+        | ns.android.runtime.JavaError.Message { .. } => "API 28-32"
+    }
+    let _ = api_tag
 
     let label = android.widget.TextView.new(ctx)?
     label.set_text("Hello from Blood")?
