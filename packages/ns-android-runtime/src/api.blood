@@ -9,7 +9,7 @@ pub struct ApiUnavailable {
 
 /// Reads `android.os.Build.VERSION.SDK_INT` from the active `Jni` layer.
 pub fn sdk_int() -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    ns.android.runtime.Jni.get_static_field_i32("android/os/Build$$VERSION", "SDK_INT", "I")?
+    ns.android.runtime.Jni.cached_sdk_int()?
 }
 
 /// Fails with [[ApiUnavailable]] if the runtime SDK level is lower than `min_api`.

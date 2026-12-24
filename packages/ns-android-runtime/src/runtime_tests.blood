@@ -9,76 +9,78 @@ layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr:
     defer release_counter(move last_ptr)
     defer release_counter(move frames)
 
-    fn find_class(name: str) -> u64 fails { JavaError } {
+    fn find_class(_class_slot: u64, name: str) -> u64 fails { JavaError } {
         if name == "missing/Class" { fail JavaError.Exception { message: "ClassNotFoundException: missing.Class" } }
         101u64
     }
-    fn new_object(_cls_name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 202u64 }
+    fn new_object(_class_slot: u64, _member_slot: u64, _cls_name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 202u64 }
 
-    fn call_void(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
-    fn call_bool(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { true }
-    fn call_i8(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { -7i8 }
-    fn call_u16(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 0x03BBu16 }
-    fn call_i16(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { -1234i16 }
-    fn call_i32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 42i32 }
-    fn call_i64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 1234567890123i64 }
-    fn call_f32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 3.5f32 }
-    fn call_f64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { -2.25f64 }
-    fn call_obj(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 303u64 }
+    fn call_void(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
+    fn call_bool(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { true }
+    fn call_i8(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { -7i8 }
+    fn call_u16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 0x03BBu16 }
+    fn call_i16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { -1234i16 }
+    fn call_i32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 42i32 }
+    fn call_i64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 1234567890123i64 }
+    fn call_f32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 3.5f32 }
+    fn call_f64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { -2.25f64 }
+    fn call_obj(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 303u64 }
 
-    fn call_nonvirtual_void(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
-    fn call_nonvirtual_bool(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { true }
-    fn call_nonvirtual_i8(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { -8i8 }
-    fn call_nonvirtual_u16(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 0x03BCu16 }
-    fn call_nonvirtual_i16(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { -2345i16 }
-    fn call_nonvirtual_i32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 73i32 }
-    fn call_nonvirtual_i64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 9876543210987i64 }
-    fn call_nonvirtual_f32(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 4.5f32 }
-    fn call_nonvirtual_f64(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { -6.25f64 }
-    fn call_nonvirtual_obj(_cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 304u64 }
+    fn call_nonvirtual_void(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
+    fn call_nonvirtual_bool(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { true }
+    fn call_nonvirtual_i8(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { -8i8 }
+    fn call_nonvirtual_u16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 0x03BCu16 }
+    fn call_nonvirtual_i16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { -2345i16 }
+    fn call_nonvirtual_i32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 73i32 }
+    fn call_nonvirtual_i64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 9876543210987i64 }
+    fn call_nonvirtual_f32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 4.5f32 }
+    fn call_nonvirtual_f64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { -6.25f64 }
+    fn call_nonvirtual_obj(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 304u64 }
 
-    fn call_static_void(_cls_name: str, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
-    fn call_static_bool(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { false }
-    fn call_static_i8(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { 5i8 }
-    fn call_static_u16(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 65u16 }
-    fn call_static_i16(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { 321i16 }
-    fn call_static_i32(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 99i32 }
-    fn call_static_i64(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 9999999999i64 }
-    fn call_static_f32(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 1.25f32 }
-    fn call_static_f64(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { 6.5f64 }
-    fn call_static_obj(_cls_name: str, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 404u64 }
+    fn call_static_void(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) fails { JavaError } {}
+    fn call_static_bool(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> bool fails { JavaError } { false }
+    fn call_static_i8(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i8 fails { JavaError } { 5i8 }
+    fn call_static_u16(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> u16 fails { JavaError } { 65u16 }
+    fn call_static_i16(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i16 fails { JavaError } { 321i16 }
+    fn call_static_i32(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i32 fails { JavaError } { 99i32 }
+    fn call_static_i64(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> i64 fails { JavaError } { 9999999999i64 }
+    fn call_static_f32(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> f32 fails { JavaError } { 1.25f32 }
+    fn call_static_f64(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> f64 fails { JavaError } { 6.5f64 }
+    fn call_static_obj(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str, _args: [JValue]) -> u64 fails { JavaError } { 404u64 }
 
-    fn get_field_bool(_cls_name: str, _obj: u64, _name: str, _sig: str) -> bool fails { JavaError } { true }
-    fn get_field_i8(_cls_name: str, _obj: u64, _name: str, _sig: str) -> i8 fails { JavaError } { -1i8 }
-    fn get_field_u16(_cls_name: str, _obj: u64, _name: str, _sig: str) -> u16 fails { JavaError } { 90u16 }
-    fn get_field_i16(_cls_name: str, _obj: u64, _name: str, _sig: str) -> i16 fails { JavaError } { -2i16 }
-    fn get_field_i32(_cls_name: str, _obj: u64, _name: str, _sig: str) -> i32 fails { JavaError } { 7i32 }
-    fn get_field_i64(_cls_name: str, _obj: u64, _name: str, _sig: str) -> i64 fails { JavaError } { 8i64 }
-    fn get_field_f32(_cls_name: str, _obj: u64, _name: str, _sig: str) -> f32 fails { JavaError } { 0.5f32 }
-    fn get_field_f64(_cls_name: str, _obj: u64, _name: str, _sig: str) -> f64 fails { JavaError } { 0.25f64 }
-    fn get_field_obj(_cls_name: str, _obj: u64, _name: str, _sig: str) -> u64 fails { JavaError } { 505u64 }
+    fn get_field_bool(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> bool fails { JavaError } { true }
+    fn get_field_i8(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> i8 fails { JavaError } { -1i8 }
+    fn get_field_u16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> u16 fails { JavaError } { 90u16 }
+    fn get_field_i16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> i16 fails { JavaError } { -2i16 }
+    fn get_field_i32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> i32 fails { JavaError } { 7i32 }
+    fn get_field_i64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> i64 fails { JavaError } { 8i64 }
+    fn get_field_f32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> f32 fails { JavaError } { 0.5f32 }
+    fn get_field_f64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> f64 fails { JavaError } { 0.25f64 }
+    fn get_field_obj(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str) -> u64 fails { JavaError } { 505u64 }
 
-    fn set_field_bool(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: bool) fails { JavaError } {}
-    fn set_field_i8(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: i8) fails { JavaError } {}
-    fn set_field_u16(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: u16) fails { JavaError } {}
-    fn set_field_i16(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: i16) fails { JavaError } {}
-    fn set_field_i32(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: i32) fails { JavaError } {}
-    fn set_field_i64(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: i64) fails { JavaError } {}
-    fn set_field_f32(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: f32) fails { JavaError } {}
-    fn set_field_f64(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: f64) fails { JavaError } {}
-    fn set_field_obj(_cls_name: str, _obj: u64, _name: str, _sig: str, _value: u64) fails { JavaError } {}
+    fn set_field_bool(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: bool) fails { JavaError } {}
+    fn set_field_i8(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: i8) fails { JavaError } {}
+    fn set_field_u16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: u16) fails { JavaError } {}
+    fn set_field_i16(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: i16) fails { JavaError } {}
+    fn set_field_i32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: i32) fails { JavaError } {}
+    fn set_field_i64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: i64) fails { JavaError } {}
+    fn set_field_f32(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: f32) fails { JavaError } {}
+    fn set_field_f64(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: f64) fails { JavaError } {}
+    fn set_field_obj(_class_slot: u64, _member_slot: u64, _cls_name: str, _obj: u64, _name: str, _sig: str, _value: u64) fails { JavaError } {}
 
-    fn get_static_field_bool(_cls_name: str, _name: str, _sig: str) -> bool fails { JavaError } { true }
-    fn get_static_field_i8(_cls_name: str, _name: str, _sig: str) -> i8 fails { JavaError } { 2i8 }
-    fn get_static_field_u16(_cls_name: str, _name: str, _sig: str) -> u16 fails { JavaError } { 67u16 }
-    fn get_static_field_i16(_cls_name: str, _name: str, _sig: str) -> i16 fails { JavaError } { 3i16 }
-    fn get_static_field_i32(cls_name: str, name: str, sig: str) -> i32 fails { JavaError } {
+    fn get_static_field_bool(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> bool fails { JavaError } { true }
+    fn get_static_field_i8(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> i8 fails { JavaError } { 2i8 }
+    fn get_static_field_u16(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> u16 fails { JavaError } { 67u16 }
+    fn get_static_field_i16(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> i16 fails { JavaError } { 3i16 }
+    fn get_static_field_i32(_class_slot: u64, _member_slot: u64, cls_name: str, name: str, sig: str) -> i32 fails { JavaError } {
         if cls_name == "android/os/Build$$VERSION" && name == "SDK_INT" && sig == "I" { sdk } else { 4i32 }
     }
-    fn get_static_field_i64(_cls_name: str, _name: str, _sig: str) -> i64 fails { JavaError } { 5i64 }
-    fn get_static_field_f32(_cls_name: str, _name: str, _sig: str) -> f32 fails { JavaError } { 1.5f32 }
-    fn get_static_field_f64(_cls_name: str, _name: str, _sig: str) -> f64 fails { JavaError } { 2.5f64 }
-    fn get_static_field_obj(_cls_name: str, _name: str, _sig: str) -> u64 fails { JavaError } { 606u64 }
+    fn get_static_field_i64(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> i64 fails { JavaError } { 5i64 }
+    fn get_static_field_f32(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> f32 fails { JavaError } { 1.5f32 }
+    fn get_static_field_f64(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> f64 fails { JavaError } { 2.5f64 }
+    fn get_static_field_obj(_class_slot: u64, _member_slot: u64, _cls_name: str, _name: str, _sig: str) -> u64 fails { JavaError } { 606u64 }
+
+    fn cached_sdk_int() -> i32 fails { JavaError } { sdk }
 
     fn new_string(_text: str) -> u64 fails { JavaError } { 707u64 }
     fn read_string(raw: u64) -> str fails { JavaError } {
@@ -112,24 +114,6 @@ layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr:
     fn set_pending_ptr(ptr: i64) fails { JavaError } {
         std.sync.Shared.with(last_ptr) { a => a.store(ptr, .Relaxed) }
     }
-
-    fn unbox_bool(obj: u64) -> bool fails { JavaError } { obj != 0 }
-    fn unbox_i8(obj: u64) -> i8 fails { JavaError } { obj.to_i8() }
-    fn unbox_u16(obj: u64) -> u16 fails { JavaError } { obj.to_u16() }
-    fn unbox_i16(obj: u64) -> i16 fails { JavaError } { obj.to_i16() }
-    fn unbox_i32(obj: u64) -> i32 fails { JavaError } { obj.to_i32() }
-    fn unbox_i64(obj: u64) -> i64 fails { JavaError } { obj.to_i64() }
-    fn unbox_f32(obj: u64) -> f32 fails { JavaError } { std.f32.from_bits(obj.to_u32()) }
-    fn unbox_f64(obj: u64) -> f64 fails { JavaError } { std.f64.from_bits(obj) }
-
-    fn box_bool(value: bool) -> u64 fails { JavaError } { if value { 1u64 } else { 0u64 } }
-    fn box_i8(value: i8) -> u64 fails { JavaError } { value.to_u8().to_u64() }
-    fn box_u16(value: u16) -> u64 fails { JavaError } { value.to_u64() }
-    fn box_i16(value: i16) -> u64 fails { JavaError } { value.to_u16().to_u64() }
-    fn box_i32(value: i32) -> u64 fails { JavaError } { value.to_u32().to_u64() }
-    fn box_i64(value: i64) -> u64 fails { JavaError } { value.to_u64() }
-    fn box_f32(value: f32) -> u64 fails { JavaError } { value.to_bits().to_u64() }
-    fn box_f64(value: f64) -> u64 fails { JavaError } { value.to_bits() }
 }
 
 test "utf8 utf16 round trips" {
@@ -244,7 +228,87 @@ test "jni vtable slot constants match NDK 27.3.13750724" {
     assert SLOT_EXCEPTION_CHECK == 228u64
 }
 
-test "mock jni handles refs errors boxing and entry points" {
+test "jni cache handles slots fallback maps races app_loader and sdk_int" {
+    match move borrow_jni_cache(0i64) {
+        .Some(c) => {
+            release_jni_cache(move c)
+            assert false
+        }
+        .None => {}
+    }
+    match move borrow_jni_cache(-42i64) {
+        .Some(c) => {
+            release_jni_cache(move c)
+            assert false
+        }
+        .None => {}
+    }
+
+    let handle = create_jni_cache(2u64, 3u64)
+    assert handle != 0i64
+
+    let c1 = match borrow_jni_cache(handle) {
+        .Some(c) => c,
+        .None => {
+            assert false
+            return
+        }
+    }
+    defer release_jni_cache(move c1)
+
+    let c2 = match borrow_jni_cache(handle) {
+        .Some(c) => c,
+        .None => {
+            assert false
+            return
+        }
+    }
+    defer release_jni_cache(move c2)
+
+    std.sync.Shared.with_mutex(c1) { c =>
+        assert c.get_class(0u64, "java/lang/String") == 0u64
+        assert c.put_class_if_absent(0u64, "java/lang/String", 1001u64) == 1001u64
+        assert c.put_class_if_absent(0u64, "java/lang/String", 2002u64) == 1001u64
+
+        assert c.get_class(UNSLOTTED, "com/example/Foo") == 0u64
+        assert c.put_class_if_absent(UNSLOTTED, "com/example/Foo", 3003u64) == 3003u64
+        assert c.put_class_if_absent(99u64, "com/example/Foo", 4004u64) == 3003u64
+
+        assert c.get_member(1u64, .Method, "java/lang/String", "length", "()I") == 0u64
+        assert c.put_member_if_absent(1u64, .Method, "java/lang/String", "length", "()I", 5001u64) == 5001u64
+        assert c.put_member_if_absent(1u64, .Method, "java/lang/String", "length", "()I", 6002u64) == 5001u64
+
+        assert c.put_member_if_absent(UNSLOTTED, .Method, "a/B", "x", "()I", 7001u64) == 7001u64
+        assert c.put_member_if_absent(UNSLOTTED, .StaticMethod, "a/B", "x", "()I", 7002u64) == 7002u64
+        assert c.put_member_if_absent(UNSLOTTED, .Field, "a/B", "x", "()I", 7003u64) == 7003u64
+        assert c.put_member_if_absent(UNSLOTTED, .StaticField, "a/B", "x", "()I", 7004u64) == 7004u64
+        assert c.put_member_if_absent(UNSLOTTED, .Method, "a/B", "x", "()I", 9999u64) == 7001u64
+
+        assert c.app_loader == 0u64
+        assert c.put_app_loader_if_absent(777u64) == 777u64
+        assert c.put_app_loader_if_absent(888u64) == 777u64
+
+        assert c.sdk_int == 0i32
+        assert c.set_sdk_int_if_unset(0i32) == 0i32
+        assert c.set_sdk_int_if_unset(34i32) == 34i32
+        assert c.set_sdk_int_if_unset(35i32) == 34i32
+    }
+
+    // Second borrowed handle observes the exact same cached state.
+    std.sync.Shared.with_mutex(c2) { c =>
+        assert c.get_class(0u64, "java/lang/String") == 1001u64
+        assert c.get_class(UNSLOTTED, "com/example/Foo") == 3003u64
+        assert c.get_member(1u64, .Method, "java/lang/String", "length", "()I") == 5001u64
+        assert c.get_member(UNSLOTTED, .Method, "a/B", "x", "()I") == 7001u64
+        assert c.get_member(UNSLOTTED, .StaticMethod, "a/B", "x", "()I") == 7002u64
+        assert c.get_member(UNSLOTTED, .Field, "a/B", "x", "()I") == 7003u64
+        assert c.get_member(UNSLOTTED, .StaticField, "a/B", "x", "()I") == 7004u64
+        assert c.app_loader == 777u64
+        assert c.sdk_int == 34i32
+    }
+}
+
+test "mock jni handles refs errors and unboxed entry points" {
     let thrown = std.sync.Shared.new_atomic(0i64)
     let thrown_m = std.sync.Shared.share(thrown)
     let last_ptr = std.sync.Shared.new_atomic(0i64)
@@ -278,30 +342,43 @@ test "mock jni handles refs errors boxing and entry points" {
         let null_err = try { let _ = require_ref(0u64, "view")?; "" } catch { e => e.format() }
         assert null_err == "view returned null"
 
-        let nf = try { let _ = Jni.find_class("missing/Class")?; "" } catch { e => e.format() }
+        let nf = try { let _ = Jni.find_class(UNSLOTTED, "missing/Class")?; "" } catch { e => e.format() }
         assert nf == "ClassNotFoundException: missing.Class"
 
-        assert Jni.unbox_bool(Jni.box_bool(true)?)? == true
-        assert Jni.unbox_i8(Jni.box_i8(-9i8)?)? == -9i8
-        assert Jni.unbox_u16(Jni.box_u16(0x03BBu16)?)? == 0x03BBu16
-        assert Jni.unbox_i16(Jni.box_i16(-321i16)?)? == -321i16
-        assert Jni.unbox_i32(Jni.box_i32(-42i32)?)? == -42i32
-        assert Jni.unbox_i64(Jni.box_i64(9876543210i64)?)? == 9876543210i64
-        assert Jni.unbox_f32(Jni.box_f32(2.5f32)?)?.to_bits() == (2.5f32).to_bits()
-        assert Jni.unbox_f64(Jni.box_f64(-8.75f64)?)?.to_bits() == (-8.75f64).to_bits()
-
+        assert Jni.cached_sdk_int()? == 35i32
         Jni.set_pending_ptr(1234i64)?
         assert std.sync.Shared.with(last_ptr) { a => a.load(.Relaxed) } == 1234i64
         assert Jni.array_len(1u64)? == 3i32
         assert Jni.get_object_array_element(1u64, 2i32)? == 802u64
 
-        let out = enter_obj(16i32) { try { Jni.call_obj("a/B", 1u64, "m", "()Ljava/lang/Object;", [])? } }
+        let out = enter_obj(16i32) { try { Jni.call_obj(0u64, 0u64, "a/B", 1u64, "m", "()Ljava/lang/Object;", [])? } }
         assert out == 303u64
-        let n = enter_i64(16i32) { try { Jni.call_i64("a/B", 1u64, "m", "()J", [])? } }
-        assert n == 1234567890123i64
+        let b_true = enter_bool(16i32) { try { Jni.call_bool(0u64, 1u64, "a/B", 1u64, "m", "()Z", [])? } }
+        assert b_true == 1u8
+        let b_false = enter_bool(16i32) { .Ok(false) }
+        assert b_false == 0u8
+        let v_i8 = enter_i8(16i32) { try { Jni.call_i8(0u64, 2u64, "a/B", 1u64, "m", "()B", [])? } }
+        assert v_i8 == -7i8
+        let v_u16 = enter_u16(16i32) { try { Jni.call_u16(0u64, 3u64, "a/B", 1u64, "m", "()C", [])? } }
+        assert v_u16 == 0x03BBu16
+        let v_i16 = enter_i16(16i32) { try { Jni.call_i16(0u64, 4u64, "a/B", 1u64, "m", "()S", [])? } }
+        assert v_i16 == -1234i16
+        let v_i32 = enter_i32(16i32) { try { Jni.call_i32(0u64, 5u64, "a/B", 1u64, "m", "()I", [])? } }
+        assert v_i32 == 42i32
+        let v_i64 = enter_i64(16i32) { try { Jni.call_i64(0u64, 6u64, "a/B", 1u64, "m", "()J", [])? } }
+        assert v_i64 == 1234567890123i64
+        let v_f32 = enter_f32(16i32) { try { Jni.call_f32(0u64, 7u64, "a/B", 1u64, "m", "()F", [])? } }
+        assert v_f32.to_bits() == (3.5f32).to_bits()
+        let v_f64 = enter_f64(16i32) { try { Jni.call_f64(0u64, 8u64, "a/B", 1u64, "m", "()D", [])? } }
+        assert v_f64.to_bits() == (-2.25f64).to_bits()
+
         enter_void(16i32) { .Err(JavaError.Message { message: "boom" }) }
-        assert std.sync.Shared.with(frames) { a => a.load(.Relaxed) } == 3i64
-        assert std.sync.Shared.with(thrown) { a => a.load(.Relaxed) } == 1i64
+        assert enter_bool(16i32) { .Err(JavaError.Message { message: "boom" }) } == 0u8
+        assert enter_i32(16i32) { .Err(JavaError.Message { message: "boom" }) } == 0i32
+        assert enter_f32(16i32) { .Err(JavaError.Message { message: "boom" }) }.to_bits() == (0.0f32).to_bits()
+        assert enter_f64(16i32) { .Err(JavaError.Message { message: "boom" }) }.to_bits() == (0.0f64).to_bits()
+        assert std.sync.Shared.with(frames) { a => a.load(.Relaxed) } == 15i64
+        assert std.sync.Shared.with(thrown) { a => a.load(.Relaxed) } == 5i64
     }
 }
 
@@ -317,16 +394,16 @@ test "mock jni call_nonvirtual operations" {
     defer std.sync.Shared.release_atomic(move frames)
 
     provide { MockJni(move thrown_m, move last_ptr_m, move frames_m, 35i32) } {
-        Jni.call_nonvirtual_void("a/Base", 1u64, "m", "()V", [])?
-        assert Jni.call_nonvirtual_bool("a/Base", 1u64, "m", "()Z", [])? == true
-        assert Jni.call_nonvirtual_i8("a/Base", 1u64, "m", "()B", [])? == -8i8
-        assert Jni.call_nonvirtual_u16("a/Base", 1u64, "m", "()C", [])? == 0x03BCu16
-        assert Jni.call_nonvirtual_i16("a/Base", 1u64, "m", "()S", [])? == -2345i16
-        assert Jni.call_nonvirtual_i32("a/Base", 1u64, "m", "()I", [])? == 73i32
-        assert Jni.call_nonvirtual_i64("a/Base", 1u64, "m", "()J", [])? == 9876543210987i64
-        assert Jni.call_nonvirtual_f32("a/Base", 1u64, "m", "()F", [])?.to_bits() == (4.5f32).to_bits()
-        assert Jni.call_nonvirtual_f64("a/Base", 1u64, "m", "()D", [])?.to_bits() == (-6.25f64).to_bits()
-        assert Jni.call_nonvirtual_obj("a/Base", 1u64, "m", "()Ljava/lang/Object;", [])? == 304u64
+        Jni.call_nonvirtual_void(0u64, 0u64, "a/Base", 1u64, "m", "()V", [])?
+        assert Jni.call_nonvirtual_bool(0u64, 1u64, "a/Base", 1u64, "m", "()Z", [])? == true
+        assert Jni.call_nonvirtual_i8(0u64, 2u64, "a/Base", 1u64, "m", "()B", [])? == -8i8
+        assert Jni.call_nonvirtual_u16(0u64, 3u64, "a/Base", 1u64, "m", "()C", [])? == 0x03BCu16
+        assert Jni.call_nonvirtual_i16(0u64, 4u64, "a/Base", 1u64, "m", "()S", [])? == -2345i16
+        assert Jni.call_nonvirtual_i32(0u64, 5u64, "a/Base", 1u64, "m", "()I", [])? == 73i32
+        assert Jni.call_nonvirtual_i64(0u64, 6u64, "a/Base", 1u64, "m", "()J", [])? == 9876543210987i64
+        assert Jni.call_nonvirtual_f32(0u64, 7u64, "a/Base", 1u64, "m", "()F", [])?.to_bits() == (4.5f32).to_bits()
+        assert Jni.call_nonvirtual_f64(0u64, 8u64, "a/Base", 1u64, "m", "()D", [])?.to_bits() == (-6.25f64).to_bits()
+        assert Jni.call_nonvirtual_obj(0u64, 9u64, "a/Base", 1u64, "m", "()Ljava/lang/Object;", [])? == 304u64
     }
 }
 
