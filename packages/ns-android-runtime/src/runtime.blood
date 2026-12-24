@@ -212,7 +212,9 @@ pub fn enter_i64(cap: i32, body: () -> Result<i64, JavaError>) -> i64 needs { Jn
 
 priv fn delete_local_quiet(env: u64, obj: u64) needs { std.Unsafe, JniCall } {
     if env == 0 || obj == 0 { return }
-    try { raw_delete_local_ref(env, obj)? } catch { _ => () }
+    let _ = try { raw_delete_local_ref(env, obj)?; true } catch {
+        JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => false,
+    }
 }
 
 priv fn read_string_unchecked(env: u64, s: u64) -> str needs { std.Unsafe, JniCall } fails { JavaError } {
@@ -249,7 +251,7 @@ priv fn describe_exception(env: u64, throwable: u64) -> str needs { std.Unsafe, 
         delete_local_quiet(env, text)
         s
     } catch {
-        _ => "(unknown)",
+        JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => "(unknown)",
     }
     res
 }
@@ -408,12 +410,14 @@ priv fn throw_utf16_runtime_exception(env: u64, cls: u64, message: str) -> bool 
 
 priv fn live_throw_runtime_exception(env: u64, runtime_cls: u64, message: str) needs { std.Unsafe, JniCall } {
     if env == 0 { return }
-    try {
+    let _ = try {
         if raw_exception_check(env)? {
             raw_exception_clear(env)?
         }
         let cls = live_find_class(env, runtime_cls, "java/lang/RuntimeException")?
-        let ok = try { throw_utf16_runtime_exception(env, cls, message)? } catch { _ => false }
+        let ok = try { throw_utf16_runtime_exception(env, cls, message)? } catch {
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => false,
+        }
         if !ok {
             if raw_exception_check(env)? {
                 raw_exception_clear(env)?
@@ -421,8 +425,9 @@ priv fn live_throw_runtime_exception(env: u64, runtime_cls: u64, message: str) n
             let _ = raw_throw_new(env, cls, "Blood runtime error")?
         }
         delete_local_quiet(env, cls)
+        true
     } catch {
-        _ => (),
+        JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => false,
     }
 }
 
@@ -795,7 +800,9 @@ pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64): Jni needs { std.Unsafe, J
 
     fn delete_weak_ref(w: WeakRef) {
         if env_raw == 0 || w.raw == 0 { return }
-        try { raw_delete_weak_global_ref(env_raw, w.raw)? } catch { _ => () }
+        let _ = try { raw_delete_weak_global_ref(env_raw, w.raw)?; true } catch {
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => false,
+        }
     }
 
     fn new_global_ref(raw: u64) -> GlobalRef fails { JavaError } {
@@ -807,7 +814,9 @@ pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64): Jni needs { std.Unsafe, J
 
     fn delete_global_ref(g: GlobalRef) {
         if env_raw == 0 || g.raw == 0 { return }
-        try { raw_delete_global_ref(env_raw, g.raw)? } catch { _ => () }
+        let _ = try { raw_delete_global_ref(env_raw, g.raw)?; true } catch {
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => false,
+        }
     }
 
     fn push_local_frame(cap: i32) fails { JavaError } {
@@ -821,7 +830,9 @@ pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64): Jni needs { std.Unsafe, J
 
     fn pop_local_frame(result: u64) -> u64 {
         if env_raw == 0 { return 0 }
-        try { raw_pop_local_frame(env_raw, result)? } catch { _ => 0 }
+        try { raw_pop_local_frame(env_raw, result)? } catch {
+            JavaError.NullEnv | JavaError.NullRef { .. } | JavaError.Exception { .. } | JavaError.Message { .. } => 0,
+        }
     }
 
     fn array_len(arr: u64) -> i32 fails { JavaError } {
