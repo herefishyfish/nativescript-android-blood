@@ -265,46 +265,74 @@ test "jni cache handles slots fallback maps races app_loader and sdk_int" {
     }
     defer release_jni_cache(move c2)
 
-    std.sync.Shared.with_mutex(c1) { c =>
+    std.sync.Shared.with(c1) { c =>
         assert c.get_class(0u64, "java/lang/String") == 0u64
         assert c.put_class_if_absent(0u64, "java/lang/String", 1001u64) == 1001u64
         assert c.put_class_if_absent(0u64, "java/lang/String", 2002u64) == 1001u64
+        assert c.get_class(1u64, "java/lang/Object") == 0u64
+        assert c.put_class_if_absent(1u64, "java/lang/Object", 1011u64) == 1011u64
 
         assert c.get_class(UNSLOTTED, "com/example/Foo") == 0u64
         assert c.put_class_if_absent(UNSLOTTED, "com/example/Foo", 3003u64) == 3003u64
         assert c.put_class_if_absent(99u64, "com/example/Foo", 4004u64) == 3003u64
+        assert c.get_class(2u64, "com/example/Foo") == 3003u64
 
         assert c.get_member(1u64, .Method, "java/lang/String", "length", "()I") == 0u64
         assert c.put_member_if_absent(1u64, .Method, "java/lang/String", "length", "()I", 5001u64) == 5001u64
         assert c.put_member_if_absent(1u64, .Method, "java/lang/String", "length", "()I", 6002u64) == 5001u64
+        assert c.get_member(2u64, .StaticField, "java/lang/Integer", "SIZE", "I") == 0u64
+        assert c.put_member_if_absent(2u64, .StaticField, "java/lang/Integer", "SIZE", "I", 5022u64) == 5022u64
 
         assert c.put_member_if_absent(UNSLOTTED, .Method, "a/B", "x", "()I", 7001u64) == 7001u64
         assert c.put_member_if_absent(UNSLOTTED, .StaticMethod, "a/B", "x", "()I", 7002u64) == 7002u64
         assert c.put_member_if_absent(UNSLOTTED, .Field, "a/B", "x", "()I", 7003u64) == 7003u64
         assert c.put_member_if_absent(UNSLOTTED, .StaticField, "a/B", "x", "()I", 7004u64) == 7004u64
         assert c.put_member_if_absent(UNSLOTTED, .Method, "a/B", "x", "()I", 9999u64) == 7001u64
+        assert c.put_member_if_absent(3u64, .Method, "a/B", "x", "()I", 8888u64) == 7001u64
 
-        assert c.app_loader == 0u64
+        assert c.get_app_loader() == 0u64
         assert c.put_app_loader_if_absent(777u64) == 777u64
         assert c.put_app_loader_if_absent(888u64) == 777u64
 
-        assert c.sdk_int == 0i32
+        assert c.get_sdk_int() == 0i32
         assert c.set_sdk_int_if_unset(0i32) == 0i32
+        assert c.set_sdk_int_if_unset(-1i32) == 0i32
         assert c.set_sdk_int_if_unset(34i32) == 34i32
         assert c.set_sdk_int_if_unset(35i32) == 34i32
     }
 
     // Second borrowed handle observes the exact same cached state.
-    std.sync.Shared.with_mutex(c2) { c =>
+    std.sync.Shared.with(c2) { c =>
         assert c.get_class(0u64, "java/lang/String") == 1001u64
+        assert c.get_class(1u64, "java/lang/Object") == 1011u64
         assert c.get_class(UNSLOTTED, "com/example/Foo") == 3003u64
         assert c.get_member(1u64, .Method, "java/lang/String", "length", "()I") == 5001u64
+        assert c.get_member(2u64, .StaticField, "java/lang/Integer", "SIZE", "I") == 5022u64
         assert c.get_member(UNSLOTTED, .Method, "a/B", "x", "()I") == 7001u64
         assert c.get_member(UNSLOTTED, .StaticMethod, "a/B", "x", "()I") == 7002u64
         assert c.get_member(UNSLOTTED, .Field, "a/B", "x", "()I") == 7003u64
         assert c.get_member(UNSLOTTED, .StaticField, "a/B", "x", "()I") == 7004u64
-        assert c.app_loader == 777u64
-        assert c.sdk_int == 34i32
+        assert c.get_app_loader() == 777u64
+        assert c.get_sdk_int() == 34i32
+    }
+
+    let empty_handle = create_jni_cache(0u64, 0u64)
+    assert empty_handle != 0i64
+    let empty_c = match borrow_jni_cache(empty_handle) {
+        .Some(c) => c,
+        .None => {
+            assert false
+            return
+        }
+    }
+    defer release_jni_cache(move empty_c)
+    std.sync.Shared.with(empty_c) { c =>
+        assert c.get_class(0u64, "zero/Slot") == 0u64
+        assert c.put_class_if_absent(0u64, "zero/Slot", 9001u64) == 9001u64
+        assert c.get_class(UNSLOTTED, "zero/Slot") == 9001u64
+        assert c.get_member(0u64, .Method, "zero/Slot", "m", "()V") == 0u64
+        assert c.put_member_if_absent(0u64, .Method, "zero/Slot", "m", "()V", 9002u64) == 9002u64
+        assert c.get_member(UNSLOTTED, .Method, "zero/Slot", "m", "()V") == 9002u64
     }
 }
 

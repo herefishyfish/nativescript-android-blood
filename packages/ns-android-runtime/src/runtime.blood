@@ -34,105 +34,134 @@ priv fn member_map_key(kind: MemberKind, cls_name: str, name: str, sig: str) -> 
     "${kind.tag()}:$cls_name\t$name\t$sig"
 }
 
-/// Process-wide cache of JNI `jclass` global refs, `jmethodID`/`jfieldID` handles,
-/// the app `ClassLoader` global ref, and `Build.VERSION.SDK_INT`.
-pub struct JniCache {
-    pub classes: Vec<u64>,
-    pub members: Vec<u64>,
+priv fn atomic_u64_load(xs: [std.sync.Atomic<u64>], slot: u64) -> u64 {
+    if slot >= xs.len() { return 0u64 }
+    xs[slot].load(std.sync.Ordering.Acquire)
+}
+
+priv fn atomic_u64_cas_zero(xs: [std.sync.Atomic<u64>], slot: u64, desired: u64) -> (u64, bool) {
+    if slot >= xs.len() { return (0u64, false) }
+    xs[slot].compare_exchange(0u64, desired, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+}
+
+/// Mutex-guarded fallback maps for `UNSLOTTED` or out-of-range JNI cache lookups.
+pub struct SlowJniMaps {
     pub class_map: Map<str, u64>,
     pub member_map: Map<str, u64>,
-    pub app_loader: u64,
-    pub sdk_int: i32,
+}
+
+/// Process-wide cache of JNI `jclass` global refs, `jmethodID`/`jfieldID` handles,
+/// the app `ClassLoader` global ref, and `Build.VERSION.SDK_INT`.
+/// Slotted class and member entries, `app_loader`, and `sdk_int` are lock-free atomics;
+/// `slow` is locked only for `UNSLOTTED` or out-of-range fallback lookups.
+pub struct JniCache {
+    pub classes: Vec<std.sync.Atomic<u64>>,
+    pub members: Vec<std.sync.Atomic<u64>>,
+    pub app_loader: std.sync.Atomic<u64>,
+    pub sdk_int: std.sync.Atomic<i32>,
+    priv slow: std.sync.Mutex<SlowJniMaps>,
 }
 
 pub fn JniCache.new(class_slots: u64, member_slots: u64) -> JniCache {
-    let classes: Vec<u64> = Vec.with_capacity(class_slots)
-    for _ in 0..class_slots {
-        classes.push(0u64)
-    }
-    let members: Vec<u64> = Vec.with_capacity(member_slots)
-    for _ in 0..member_slots {
-        members.push(0u64)
-    }
     JniCache {
-        classes,
-        members,
-        class_map: Map.new(),
-        member_map: Map.new(),
-        app_loader: 0u64,
-        sdk_int: 0i32,
+        classes: Vec.zeroed_atomic_u64(class_slots),
+        members: Vec.zeroed_atomic_u64(member_slots),
+        app_loader: std.sync.Atomic.new(0u64),
+        sdk_int: std.sync.Atomic.new(0i32),
+        slow: std.sync.Mutex.new(SlowJniMaps {
+            class_map: Map.new(),
+            member_map: Map.new(),
+        }),
     }
 }
 
 pub fn JniCache.get_class(c: JniCache, class_slot: u64, cls_name: str) -> u64 {
     if class_slot < c.classes.len() {
-        c.classes[class_slot]
+        atomic_u64_load(c.classes.view_of(), class_slot)
     } else {
-        c.class_map.lookup_str(cls_name) ?? 0u64
+        std.sync.Mutex.with(c.slow) { maps =>
+            maps.class_map.lookup_str(cls_name) ?? 0u64
+        }
     }
 }
 
-pub fn JniCache.put_class_if_absent(mut c: JniCache, class_slot: u64, cls_name: str, global_cls: u64) -> u64 {
+pub fn JniCache.put_class_if_absent(c: JniCache, class_slot: u64, cls_name: str, global_cls: u64) -> u64 {
     if class_slot < c.classes.len() {
-        let existing = c.classes[class_slot]
-        if existing != 0u64 { return existing }
-        c.classes[class_slot] = global_cls
-        global_cls
+        let (prev, won) = atomic_u64_cas_zero(c.classes.view_of(), class_slot, global_cls)
+        if won { global_cls } else { prev }
     } else {
-        let existing = c.class_map.lookup_str(cls_name) ?? 0u64
-        if existing != 0u64 { return existing }
-        let _ = c.class_map.insert(cls_name.clone(), global_cls)
-        global_cls
+        std.sync.Mutex.with(c.slow) { maps =>
+            let existing = maps.class_map.lookup_str(cls_name) ?? 0u64
+            if existing != 0u64 {
+                existing
+            } else {
+                let _ = maps.class_map.insert(cls_name.clone(), global_cls)
+                global_cls
+            }
+        }
     }
 }
 
 pub fn JniCache.get_member(c: JniCache, member_slot: u64, kind: MemberKind, cls_name: str, name: str, sig: str) -> u64 {
     if member_slot < c.members.len() {
-        c.members[member_slot]
+        atomic_u64_load(c.members.view_of(), member_slot)
     } else {
         let key = member_map_key(kind, cls_name, name, sig)
-        c.member_map.lookup_str(key) ?? 0u64
+        std.sync.Mutex.with(c.slow) { maps =>
+            maps.member_map.lookup_str(key) ?? 0u64
+        }
     }
 }
 
-pub fn JniCache.put_member_if_absent(mut c: JniCache, member_slot: u64, kind: MemberKind, cls_name: str, name: str, sig: str, mid: u64) -> u64 {
+pub fn JniCache.put_member_if_absent(c: JniCache, member_slot: u64, kind: MemberKind, cls_name: str, name: str, sig: str, mid: u64) -> u64 {
     if member_slot < c.members.len() {
-        let existing = c.members[member_slot]
-        if existing != 0u64 { return existing }
-        c.members[member_slot] = mid
-        mid
+        let (prev, won) = atomic_u64_cas_zero(c.members.view_of(), member_slot, mid)
+        if won { mid } else { prev }
     } else {
         let key = member_map_key(kind, cls_name, name, sig)
-        let existing = c.member_map.lookup_str(key) ?? 0u64
-        if existing != 0u64 { return existing }
-        let _ = c.member_map.insert(move key, mid)
-        mid
+        std.sync.Mutex.with(c.slow) { maps =>
+            let existing = maps.member_map.lookup_str(key) ?? 0u64
+            if existing != 0u64 {
+                existing
+            } else {
+                let _ = maps.member_map.insert(move key, mid)
+                mid
+            }
+        }
     }
 }
 
-pub fn JniCache.put_app_loader_if_absent(mut c: JniCache, global_loader: u64) -> u64 {
-    if c.app_loader != 0u64 { return c.app_loader }
-    c.app_loader = global_loader
-    global_loader
+pub fn JniCache.get_app_loader(c: JniCache) -> u64 {
+    c.app_loader.load(std.sync.Ordering.Acquire)
 }
 
-pub fn JniCache.set_sdk_int_if_unset(mut c: JniCache, value: i32) -> i32 {
-    if c.sdk_int != 0i32 { return c.sdk_int }
-    if value > 0i32 {
-        c.sdk_int = value
-    }
-    c.sdk_int
+pub fn JniCache.put_app_loader_if_absent(c: JniCache, global_loader: u64) -> u64 {
+    let existing = c.app_loader.load(std.sync.Ordering.Acquire)
+    if existing != 0u64 { return existing }
+    let (prev, won) = c.app_loader.compare_exchange(0u64, global_loader, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+    if won { global_loader } else { prev }
 }
 
-priv const JNI_CACHE_KEY: std.hot.BoxKey<std.sync.Shared<std.sync.Mutex<JniCache>>> = std.hot.box_key<std.sync.Shared<std.sync.Mutex<JniCache>>>()
+pub fn JniCache.get_sdk_int(c: JniCache) -> i32 {
+    c.sdk_int.load(std.sync.Ordering.Acquire)
+}
+
+pub fn JniCache.set_sdk_int_if_unset(c: JniCache, value: i32) -> i32 {
+    let existing = c.sdk_int.load(std.sync.Ordering.Acquire)
+    if existing != 0i32 || value <= 0i32 { return existing }
+    let (prev, won) = c.sdk_int.compare_exchange(0i32, value, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+    if won { value } else { prev }
+}
+
+priv const JNI_CACHE_KEY: std.hot.BoxKey<std.sync.Shared<JniCache>> = std.hot.box_key<std.sync.Shared<JniCache>>()
 
 /// Allocates a process-wide [[JniCache]] inside `std.hot` and returns its opaque handle.
 pub fn create_jni_cache(class_slots: u64, member_slots: u64) -> i64 {
-    let cache = std.sync.Shared.new_mutex(JniCache.new(class_slots, member_slots))
+    let cache = std.sync.Shared.new(JniCache.new(class_slots, member_slots))
     match move std.hot.try_box_new_shared_with_key(move cache, JNI_CACHE_KEY) {
         .Ok(handle) => handle.to_i64(),
         .Err(rejected) => {
-            std.sync.Shared.release_mutex(move rejected)
+            release_jni_cache(move rejected)
             0i64
         }
     }
@@ -140,7 +169,7 @@ pub fn create_jni_cache(class_slots: u64, member_slots: u64) -> i64 {
 
 /// Clones the shared [[JniCache]] reference for a single JNI entry point.
 /// Callers must pair every `.Some(cache)` with [[release_jni_cache]].
-pub fn borrow_jni_cache(cache_ptr: i64) -> Option<std.sync.Shared<std.sync.Mutex<JniCache>>> {
+pub fn borrow_jni_cache(cache_ptr: i64) -> Option<std.sync.Shared<JniCache>> {
     if cache_ptr == 0i64 { return .None }
     std.hot.try_with_box(cache_ptr.to_u64()) { c =>
         std.sync.Shared.share(c)
@@ -148,8 +177,11 @@ pub fn borrow_jni_cache(cache_ptr: i64) -> Option<std.sync.Shared<std.sync.Mutex
 }
 
 /// Releases a shared [[JniCache]] reference obtained from [[borrow_jni_cache]].
-pub fn release_jni_cache(move cache: std.sync.Shared<std.sync.Mutex<JniCache>>) {
-    std.sync.Shared.release_mutex(move cache)
+pub fn release_jni_cache(move cache: std.sync.Shared<JniCache>) {
+    std.sync.Shared.release_with<JniCache>(move cache) { move c =>
+        let JniCache { slow, .. } = move c
+        let _ = std.sync.Mutex.into_inner(move slow)
+    }
 }
 
 /// Failure returned by JNI boundary checks and Java calls.
@@ -412,15 +444,15 @@ priv fn read_string_unchecked(env: u64, s: u64) -> str needs { std.Unsafe, JniCa
     utf16_to_utf8(units)
 }
 
-priv fn describe_exception(env: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>, throwable: u64) -> str needs { std.Unsafe, JniCall } {
+priv fn describe_exception(env: u64, cache: view std.sync.Shared<JniCache>, throwable: u64) -> str needs { std.Unsafe, JniCall } {
     let res = try {
-        let mid = std.sync.Shared.with_mutex(cache) { c =>
+        let mid = std.sync.Shared.with(cache) { c =>
             c.get_member(UNSLOTTED, .Method, "java/lang/Throwable", "toString", "()Ljava/lang/String;")
         }
         let resolved_mid = if mid != 0u64 {
             mid
         } else {
-            let cached_cls = std.sync.Shared.with_mutex(cache) { c =>
+            let cached_cls = std.sync.Shared.with(cache) { c =>
                 c.get_class(UNSLOTTED, "java/lang/Throwable")
             }
             let cls = if cached_cls != 0u64 {
@@ -449,7 +481,7 @@ priv fn describe_exception(env: u64, cache: view std.sync.Shared<std.sync.Mutex<
                     .Err(_) => return "(unknown)",
                 }
                 if global_cls == 0u64 { return "(unknown)" }
-                let winner = std.sync.Shared.with_mutex(cache) { c =>
+                let winner = std.sync.Shared.with(cache) { c =>
                     c.put_class_if_absent(UNSLOTTED, "java/lang/Throwable", global_cls)
                 }
                 if winner != global_cls {
@@ -462,7 +494,7 @@ priv fn describe_exception(env: u64, cache: view std.sync.Shared<std.sync.Mutex<
                 if raw_exception_check(env)? { raw_exception_clear(env)? }
                 return "(unknown)"
             }
-            std.sync.Shared.with_mutex(cache) { c =>
+            std.sync.Shared.with(cache) { c =>
                 c.put_member_if_absent(UNSLOTTED, .Method, "java/lang/Throwable", "toString", "()Ljava/lang/String;", id)
             }
         }
@@ -481,7 +513,7 @@ priv fn describe_exception(env: u64, cache: view std.sync.Shared<std.sync.Mutex<
     res
 }
 
-priv fn check_exception(env: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>) needs { std.Unsafe, JniCall } fails { JavaError } {
+priv fn check_exception(env: u64, cache: view std.sync.Shared<JniCache>) needs { std.Unsafe, JniCall } fails { JavaError } {
     if !raw_exception_check(env)? { return }
     let throwable = raw_exception_occurred(env)?
     raw_exception_clear(env)?
@@ -493,8 +525,8 @@ priv fn check_exception(env: u64, cache: view std.sync.Shared<std.sync.Mutex<Jni
     fail JavaError.Exception { message }
 }
 
-priv fn resolve_cached_app_loader(env: u64, runtime_cls: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
-    let cached = std.sync.Shared.with_mutex(cache) { c => c.app_loader }
+priv fn resolve_cached_app_loader(env: u64, runtime_cls: u64, cache: view std.sync.Shared<JniCache>) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let cached = std.sync.Shared.with(cache) { c => c.get_app_loader() }
     if cached != 0u64 { return cached }
 
     let cls_cls = raw_find_class(env, "java/lang/Class")?
@@ -530,7 +562,7 @@ priv fn resolve_cached_app_loader(env: u64, runtime_cls: u64, cache: view std.sy
         .Err(e) => fail e,
     }
 
-    let winner = std.sync.Shared.with_mutex(cache) { c =>
+    let winner = std.sync.Shared.with(cache) { c =>
         c.put_app_loader_if_absent(global_loader)
     }
     if winner != global_loader {
@@ -539,7 +571,7 @@ priv fn resolve_cached_app_loader(env: u64, runtime_cls: u64, cache: view std.sy
     winner
 }
 
-priv fn live_find_class_uncached(env: u64, runtime_cls: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>, name: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+priv fn live_find_class_uncached(env: u64, runtime_cls: u64, cache: view std.sync.Shared<JniCache>, name: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
     let direct = raw_find_class(env, name)?
     if !raw_exception_check(env)? && direct != 0u64 {
         return direct
@@ -582,8 +614,8 @@ priv fn live_find_class_uncached(env: u64, runtime_cls: u64, cache: view std.syn
     require_ref(loaded, name)?
 }
 
-priv fn resolve_cached_class(env: u64, runtime_cls: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>, class_slot: u64, cls_name: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
-    let hit = std.sync.Shared.with_mutex(cache) { c =>
+priv fn resolve_cached_class(env: u64, runtime_cls: u64, cache: view std.sync.Shared<JniCache>, class_slot: u64, cls_name: str) -> u64 needs { std.Unsafe, JniCall } fails { JavaError } {
+    let hit = std.sync.Shared.with(cache) { c =>
         c.get_class(class_slot, cls_name)
     }
     if hit != 0u64 { return hit }
@@ -602,7 +634,7 @@ priv fn resolve_cached_class(env: u64, runtime_cls: u64, cache: view std.sync.Sh
         .Err(e) => fail e,
     }
 
-    let winner = std.sync.Shared.with_mutex(cache) { c =>
+    let winner = std.sync.Shared.with(cache) { c =>
         c.put_class_if_absent(class_slot, cls_name, global_cls)
     }
     if winner != global_cls {
@@ -614,7 +646,7 @@ priv fn resolve_cached_class(env: u64, runtime_cls: u64, cache: view std.sync.Sh
 priv fn resolve_cached_member(
     env: u64,
     runtime_cls: u64,
-    cache: view std.sync.Shared<std.sync.Mutex<JniCache>>,
+    cache: view std.sync.Shared<JniCache>,
     class_slot: u64,
     member_slot: u64,
     kind: MemberKind,
@@ -622,7 +654,7 @@ priv fn resolve_cached_member(
     name: str,
     sig: str,
 ) -> (u64, u64) needs { std.Unsafe, JniCall } fails { JavaError } {
-    let cached = std.sync.Shared.with_mutex(cache) { c =>
+    let cached = std.sync.Shared.with(cache) { c =>
         let cls = c.get_class(class_slot, cls_name)
         let mid = c.get_member(member_slot, kind, cls_name, name, sig)
         (cls, mid)
@@ -643,13 +675,13 @@ priv fn resolve_cached_member(
     let raw_mid = raw_lookup_id(env, cls, name, sig, kind.jni_slot())?
     check_exception(env, cache)?
     let mid = require_ref(raw_mid, name)?
-    let stored = std.sync.Shared.with_mutex(cache) { c =>
+    let stored = std.sync.Shared.with(cache) { c =>
         c.put_member_if_absent(member_slot, kind, cls_name, name, sig, mid)
     }
     (cls, stored)
 }
 
-priv fn live_throw_runtime_exception(env: u64, runtime_cls: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>, message: str) needs { std.Unsafe, JniCall } {
+priv fn live_throw_runtime_exception(env: u64, runtime_cls: u64, cache: view std.sync.Shared<JniCache>, message: str) needs { std.Unsafe, JniCall } {
     if env == 0u64 { return }
     let _ = try {
         if raw_exception_check(env)? {
@@ -691,7 +723,7 @@ priv fn live_throw_runtime_exception(env: u64, runtime_cls: u64, cache: view std
 
 /// Live JNI 1.6 layer backed by a raw `JNIEnv*`, the `com/tns/BloodRuntime` class handle,
 /// and a process-wide [[JniCache]].
-pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64, cache: view std.sync.Shared<std.sync.Mutex<JniCache>>): Jni needs { std.Unsafe, JniCall } {
+pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64, cache: view std.sync.Shared<JniCache>): Jni needs { std.Unsafe, JniCall } {
     fn find_class(class_slot: u64, name: str) -> u64 fails { JavaError } {
         resolve_cached_class(env_raw, runtime_cls_raw, cache, class_slot, name)?
     }
@@ -1033,13 +1065,13 @@ pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64, cache: view std.sync.Share
     }
 
     fn cached_sdk_int() -> i32 fails { JavaError } {
-        let cached = std.sync.Shared.with_mutex(cache) { c => c.sdk_int }
+        let cached = std.sync.Shared.with(cache) { c => c.get_sdk_int() }
         if cached > 0i32 { return cached }
         let (cls, fid) = resolve_cached_member(env_raw, runtime_cls_raw, cache, UNSLOTTED, UNSLOTTED, .StaticField, "android/os/Build$$VERSION", "SDK_INT", "I")?
         let v = raw_get_i32_field(env_raw, cls, fid, SLOT_GET_STATIC_INT_FIELD)?
         check_exception(env_raw, cache)?
-        let _ = std.sync.Shared.with_mutex(cache) { c => c.set_sdk_int_if_unset(v) }
-        v
+        let winner = std.sync.Shared.with(cache) { c => c.set_sdk_int_if_unset(v) }
+        if winner > 0i32 { winner } else { v }
     }
 
     fn new_string(text: str) -> u64 fails { JavaError } {
