@@ -1,0 +1,6 @@
+Workspace {
+    members: [
+        "packages/ns-android-metadata",
+        "packages/ns-android-runtime",
+    ]
+}

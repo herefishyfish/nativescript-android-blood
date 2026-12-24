@@ -1,0 +1,137 @@
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'org.ow2.asm:asm:9.7' }
+}
+
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+@CacheableTask
+abstract class ExtractMetadataGenerator extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.NONE) abstract ConfigurableFileCollection getNpmPackage()
+    @Input abstract Property<String> getSha256()
+    @OutputFile abstract RegularFileProperty getJar()
+    @Inject abstract ArchiveOperations getArchives()
+
+    @TaskAction void extract() {
+        def entry = archives.tarTree(archives.gzip(npmPackage.singleFile))
+                .matching { include '**/build-tools/android-metadata-generator.jar' }.singleFile
+        def actual = MessageDigest.getInstance('SHA-256').digest(entry.bytes).encodeHex().toString()
+        if (actual != sha256.get()) {
+            throw new GradleException("android-metadata-generator.jar has SHA-256 $actual, expected ${sha256.get()}")
+        }
+        jar.get().asFile.bytes = entry.bytes
+    }
+}
+
+@CacheableTask
+abstract class GenerateNsMetadata extends DefaultTask {
+    @Classpath abstract ConfigurableFileCollection getGenerator()
+    @Classpath abstract ConfigurableFileCollection getLibraries()
+    @Optional @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getWhitelist()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+    @Inject abstract ExecOperations getExec()
+    @Inject abstract FileSystemOperations getFs()
+
+    @TaskAction void generate() {
+        def out = outputDir.get().asFile
+        fs.delete { delete out }
+        out.mkdirs()
+        // The generator reads its parameters from files in its working directory.
+        def work = temporaryDir
+        fs.delete { delete work }
+        work.mkdirs()
+        def jars = libraries.files.findAll { it.exists() }
+        new File(work, 'mdg-output-dir.txt').text = out.absolutePath
+        new File(work, 'mdg-java-out.txt').text = ''
+        new File(work, 'mdg-java-dependencies.txt').text = jars*.absolutePath.join('\n')
+        if (whitelist.present) new File(work, 'whitelist.mdg').bytes = whitelist.get().asFile.bytes
+
+        new File(work, 'generator.log').withOutputStream { log ->
+            exec.javaexec {
+                classpath = generator
+                mainClass = 'com.telerik.metadata.Generator'
+                workingDir = work
+                maxHeapSize = '2g'
+                standardOutput = log
+            }
+        }
+        def patterns = whitelist.present ? whitelist.get().asFile.readLines().findAll { it.contains(':') }.collect {
+            java.util.regex.Pattern.compile(it.trim().replace('.', '/').replace(':', '/').replace('*', '.*') + /(\$.*)?/)
+        } : null
+        new File(out, 'nsClassFacts.tsv').withWriter('UTF-8') { w -> writeFacts(jars, patterns, w) }
+        out.listFiles().sort().each { logger.lifecycle("ns-metadata: ${it.name} ${it.length()} bytes") }
+    }
+
+    static void writeFacts(Collection<File> jars, Collection<java.util.regex.Pattern> patterns, Writer w) {
+        int interesting = Opcodes.ACC_ABSTRACT | Opcodes.ACC_FINAL
+        def seen = new HashSet<String>()
+        jars.sort { it.name }.each { file ->
+            if (!file.name.endsWith('.jar')) return
+            new ZipFile(file).withCloseable { zip ->
+                zip.entries().findAll {
+                    it.name.endsWith('.class') && !it.name.startsWith('META-INF/') && !it.name.endsWith('-info.class')
+                }.sort { it.name }.each { entry ->
+                    def reader = zip.getInputStream(entry).withCloseable { new ClassReader(it.bytes) }
+                    if (!seen.add(reader.className)) return
+                    if (patterns != null && !patterns.any { it.matcher(reader.className).matches() }) return
+                    w.write("C\t${reader.className}\t${reader.access}\t${reader.interfaces.join(',')}\n")
+                    reader.accept(new ClassVisitor(Opcodes.ASM9) {
+                        @Override MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                            boolean isPrivate = (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC)) != 0
+                            if (!isPrivate && ((access & interesting) != 0 || (access & Opcodes.ACC_PUBLIC) == 0)) {
+                                w.write("M\t${name}${desc}\t${access}\n")
+                            }
+                            return null
+                        }
+                    }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+                }
+            }
+        }
+    }
+}
+
+configurations {
+    nsNpmPackage { canBeConsumed = false }
+}
+dependencies {
+    nsNpmPackage "nativescript-npm:android:${nsAndroidVersion}@tgz"
+}
+
+def extractGenerator = tasks.register('extractNsMetadataGenerator', ExtractMetadataGenerator) {
+    npmPackage.from(configurations.nsNpmPackage)
+    sha256 = providers.gradleProperty('nsMetadataGeneratorSha256')
+    jar = layout.buildDirectory.file('ns-tools/android-metadata-generator.jar')
+}
+
+def localGenerator = providers.gradleProperty('nsMetadataGeneratorJar')
+
+def classJars = { config ->
+    config.incoming.artifactView {
+        attributes.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'android-classes-jar')
+    }.files
+}
+def androidJar = files(android.sdkDirectory.toPath().resolve("platforms/android-${android.compileSdk}/android.jar"))
+
+afterEvaluate {
+    tasks.register('generateNsMetadata', GenerateNsMetadata) {
+        group = 'nativescript-blood'
+        description = "Describes android.jar and all dependencies with NativeScript's metadata generator."
+        generator.from(localGenerator.present ? files(localGenerator.get()) : extractGenerator.flatMap { it.jar })
+        libraries.from(androidJar, classJars(configurations.debugRuntimeClasspath))
+        outputDir = layout.buildDirectory.dir('ns-metadata')
+    }
+
+    tasks.register('generateNsTestFixture', GenerateNsMetadata) {
+        group = 'nativescript-blood'
+        description = 'Regenerates packages/ns-android-metadata/tests/fixture from a whitelisted subset.'
+        generator.from(localGenerator.present ? files(localGenerator.get()) : extractGenerator.flatMap { it.jar })
+        libraries.from(androidJar, classJars(configurations.debugRuntimeClasspath))
+        whitelist = rootProject.file('../packages/ns-android-metadata/tests/fixture-whitelist.mdg')
+        outputDir = rootProject.file('../packages/ns-android-metadata/tests/fixture')
+    }
+}

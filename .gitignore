@@ -1,0 +1,11 @@
+.blood/
+todo.md
+target/
+android-host/.gradle/
+android-host/build/
+android-host/*/build/
+android-host/app/src/main/jniLibs/
+android-host/local.properties
+examples/*/src/gen/*.blood
+*.so
+*.exe
