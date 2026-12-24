@@ -1,0 +1,818 @@
+/// Scans Blood source files for Java class references, `@java_extend`, and `@java_override`.
+namespace ns.android.bindgen
+
+pub struct ParsedParam {
+    pub name: str,
+    pub type_str: str,
+    pub is_option: bool,
+}
+
+pub struct OverrideSpec {
+    pub blood_type: str,
+    pub blood_method: str,
+    pub self_is_mut: bool,
+    pub has_this: bool,
+    pub this_type: str,
+    pub params: Vec<ParsedParam>,
+    pub ret_type: str,
+    pub ret_is_option: bool,
+    pub has_fails: bool,
+    pub needs_jni: bool,
+    pub explicit_java_sig: Option<str>,
+    pub call_super: Option<ns.sbg.CallSuper>,
+}
+
+pub struct ExtendedSpec {
+    pub blood_namespace: str,
+    pub blood_type: str,
+    pub base_java: str,
+    pub has_default: bool,
+    pub overrides: Vec<OverrideSpec>,
+}
+
+pub struct SourceScan {
+    pub namespace_name: str,
+    pub dotted_paths: Vec<str>,
+    pub identifiers: Set<str>,
+    pub extended: Vec<ExtendedSpec>,
+    priv default_keys: Set<str>,
+    priv pending_overrides: Map<str, Vec<OverrideSpec>>,
+}
+
+priv enum Token {
+    DocComment { text: str },
+    Ident { text: str },
+    StrLit { text: str },
+    Punct { text: str },
+    Other,
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b >= 128u8
+}
+
+priv fn is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || (b >= '0' && b <= '9')
+}
+
+priv fn skip_normal_string(src: str, start: u64) -> (str, u64) {
+    let bytes = std.bytes.of_str(src)
+    let n = bytes.len()
+    let out = std.bytes.Bytes.new()
+    let i = start
+    while i < n {
+        let b = bytes[i]
+        if b == '\\' && i + 1 < n {
+            let nxt = bytes[i + 1]
+            match nxt {
+                'n' => out.push_byte('\n'),
+                'r' => out.push_byte('\r'),
+                't' => out.push_byte('\t'),
+                '"' => out.push_byte('"'),
+                '\\' => out.push_byte('\\'),
+                _ => out.push_byte(nxt),
+            }
+            i += 2
+        } else if b == '$' && i + 1 < n && bytes[i + 1] == '$' {
+            out.push_byte('$')
+            i += 2
+        } else if b == '"' {
+            return (out.to_str() ?? "", i + 1)
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    (out.to_str() ?? "", n)
+}
+
+priv fn skip_raw_string(src: str, start: u64) -> (str, u64) {
+    let bytes = std.bytes.of_str(src)
+    let n = bytes.len()
+    let out = std.bytes.Bytes.new()
+    let i = start
+    while i < n {
+        let b = bytes[i]
+        if b == '"' {
+            return (out.to_str() ?? "", i + 1)
+        }
+        out.push_byte(b)
+        i += 1
+    }
+    (out.to_str() ?? "", n)
+}
+
+priv fn skip_triple_string(src: str, start: u64) -> (str, u64) {
+    let bytes = std.bytes.of_str(src)
+    let n = bytes.len()
+    let out = std.bytes.Bytes.new()
+    let i = start
+    while i < n {
+        if i + 2 < n && bytes[i] == '"' && bytes[i + 1] == '"' && bytes[i + 2] == '"' {
+            return (out.to_str() ?? "", i + 3)
+        }
+        out.push_byte(bytes[i])
+        i += 1
+    }
+    (out.to_str() ?? "", n)
+}
+
+priv fn tokenize(src: str) -> Vec<Token> {
+    let bytes = std.bytes.of_str(src)
+    let n = bytes.len()
+    let out: Vec<Token> = []
+    let i = 0u64
+    while i < n {
+        let b = bytes[i]
+        if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+            i += 1
+            continue
+        }
+        if b == '/' && i + 1 < n && bytes[i + 1] == '/' {
+            let is_doc = i + 2 < n && bytes[i + 2] == '/'
+            let start = if is_doc { i + 3 } else { i + 2 }
+            let end = start
+            while end < n && bytes[end] != '\n' {
+                end += 1
+            }
+            if is_doc {
+                let slice: view str = src[start..end]
+                out.push(.DocComment { text: slice.trim() })
+            }
+            i = if end < n { end + 1 } else { n }
+            continue
+        }
+        if b == 'r' && i + 1 < n && bytes[i + 1] == '"' {
+            let (text, next) = skip_raw_string(src, i + 2)
+            out.push(.StrLit { text })
+            i = next
+            continue
+        }
+        if b == 'r' && i + 1 < n && bytes[i + 1] == '#' && i + 2 < n && is_ident_start(bytes[i + 2]) {
+            let start = i + 2
+            let end = start + 1
+            while end < n && is_ident_cont(bytes[end]) {
+                end += 1
+            }
+            let slice: view str = src[start..end]
+            out.push(.Ident { text: slice.to_owned() })
+            i = end
+            continue
+        }
+        if b == '"' {
+            if i + 2 < n && bytes[i + 1] == '"' && bytes[i + 2] == '"' {
+                let (text, next) = skip_triple_string(src, i + 3)
+                out.push(.StrLit { text })
+                i = next
+            } else {
+                let (text, next) = skip_normal_string(src, i + 1)
+                out.push(.StrLit { text })
+                i = next
+            }
+            continue
+        }
+        if b == '\'' {
+            let j = i + 1
+            while j < n && bytes[j] != '\n' {
+                if bytes[j] == '\\' && j + 1 < n {
+                    j += 2
+                } else if bytes[j] == '\'' {
+                    j += 1
+                    break
+                } else {
+                    j += 1
+                }
+            }
+            out.push(.Other)
+            i = j
+            continue
+        }
+        if is_ident_start(b) {
+            let start = i
+            let end = i + 1
+            while end < n && is_ident_cont(bytes[end]) {
+                end += 1
+            }
+            let slice: view str = src[start..end]
+            out.push(.Ident { text: slice.to_owned() })
+            i = end
+            continue
+        }
+        if b >= '0' && b <= '9' {
+            let j = i + 1
+            while j < n && is_ident_cont(bytes[j]) {
+                j += 1
+            }
+            out.push(.Other)
+            i = j
+            continue
+        }
+        if b == '-' && i + 1 < n && bytes[i + 1] == '>' {
+            out.push(.Punct { text: "->" })
+            i += 2
+            continue
+        }
+        if b == '=' || b == '.' || b == ',' || b == ':' || b == ';' ||
+           b == '(' || b == ')' || b == '{' || b == '}' || b == '[' || b == ']' ||
+           b == '<' || b == '>' || b == '@' || b == '?' || b == '|' || b == '&' {
+            let slice: view str = src[i..(i + 1)]
+            out.push(.Punct { text: slice.to_owned() })
+            i += 1
+            continue
+        }
+        out.push(.Other)
+        i += 1
+    }
+    out
+}
+
+priv fn trim_quotes(s: str) -> str fails { BindgenError } {
+    let t = s.trim()
+    if t.len() < 2 || !t.starts_with("\"") || !t.ends_with("\"") {
+        fail .InvalidDirective { message: "expected quoted string, got `$t`" }
+    }
+    let inner: view str = t[1..(t.len() - 1)]
+    inner.to_owned()
+}
+
+priv fn parse_extend_directive(doc: str) -> Option<str> fails { BindgenError } {
+    let t = doc.trim()
+    if !t.starts_with("@java_extend") {
+        return .None
+    }
+    let rest: view str = t[12..t.len()]
+    let rt = rest.trim()
+    if !rt.starts_with("(") || !rt.ends_with(")") {
+        fail .InvalidDirective { message: "malformed `@java_extend` directive: `$t`" }
+    }
+    let inner: view str = rt[1..(rt.len() - 1)]
+    let base = trim_quotes(inner.to_owned())?
+    if base.is_empty() {
+        fail .InvalidDirective { message: "`@java_extend` class name cannot be empty" }
+    }
+    .Some(move base)
+}
+
+priv fn parse_call_super(value: str) -> ns.sbg.CallSuper fails { BindgenError } {
+    match value {
+        "before" => .Before,
+        "after" => .After,
+        "never" => .Never,
+        _ => fail .InvalidDirective { message: "invalid `super` mode `$value` (expected \"before\", \"after\", or \"never\")" },
+    }
+}
+
+priv struct OverrideDirective {
+    explicit_java_sig: Option<str>,
+    call_super: Option<ns.sbg.CallSuper>,
+}
+
+priv fn split_directive_args(inner: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let bytes = std.bytes.of_str(inner)
+    let in_str = false
+    let start = 0u64
+    let i = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        if in_str {
+            if b == '\\' && i + 1 < bytes.len() {
+                i += 2
+                continue
+            }
+            if b == '"' {
+                in_str = false
+            }
+        } else if b == '"' {
+            in_str = true
+        } else if b == ',' {
+            let part: view str = inner[start..i]
+            let tp = part.trim()
+            if !tp.is_empty() {
+                parts.push(move tp)
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    let tail: view str = inner[start..inner.len()]
+    let tt = tail.trim()
+    if !tt.is_empty() {
+        parts.push(move tt)
+    }
+    parts
+}
+
+priv fn parse_override_directive(doc: str) -> Option<OverrideDirective> fails { BindgenError } {
+    let t = doc.trim()
+    if !t.starts_with("@java_override") {
+        return .None
+    }
+    let rest: view str = t[14..t.len()]
+    let rt = rest.trim()
+    if rt.is_empty() {
+        return .Some(OverrideDirective { explicit_java_sig: .None, call_super: .None })
+    }
+    if !rt.starts_with("(") || !rt.ends_with(")") {
+        fail .InvalidDirective { message: "malformed `@java_override` directive: `$t`" }
+    }
+    let inner: view str = rt[1..(rt.len() - 1)]
+    let args = split_directive_args(inner.to_owned())
+    let explicit_sig: Option<str> = .None
+    let call_super: Option<ns.sbg.CallSuper> = .None
+    for arg in args {
+        if arg.starts_with("\"") {
+            if explicit_sig.is_some() {
+                fail .InvalidDirective { message: "duplicate signature in `@java_override`: `$t`" }
+            }
+            explicit_sig = .Some(trim_quotes(arg)?)
+        } else if arg.contains("=") {
+            let eq = std.text.find(arg, "=") catch {
+                NotFound => fail .InvalidDirective { message: "malformed `@java_override` argument: `$arg`" },
+            }
+            let kview: view str = arg[0..eq]
+            let vview: view str = arg[(eq + 1)..arg.len()]
+            let key = kview.trim()
+            let val = trim_quotes(vview.to_owned())?
+            if key == "super" {
+                call_super = .Some(parse_call_super(val)?)
+            } else {
+                fail .InvalidDirective { message: "unknown `@java_override` option `$key`" }
+            }
+        } else {
+            fail .InvalidDirective { message: "malformed `@java_override` argument: `$arg`" }
+        }
+    }
+    .Some(OverrideDirective { explicit_java_sig: move explicit_sig, call_super })
+}
+
+priv fn tok_ident(tokens: [Token], i: u64) -> Option<str> {
+    if i >= tokens.len() { return .None }
+    match tokens[i] {
+        .Ident { text } => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+priv fn tok_is_punct(tokens: [Token], i: u64, p: str) -> bool {
+    if i >= tokens.len() { return false }
+    match tokens[i] {
+        .Punct { text } => text == p,
+        _ => false,
+    }
+}
+
+priv fn tok_is_ident(tokens: [Token], i: u64, name: str) -> bool {
+    if i >= tokens.len() { return false }
+    match tokens[i] {
+        .Ident { text } => text == name,
+        _ => false,
+    }
+}
+
+priv fn token_text(tok: Token) -> str {
+    match tok {
+        .Ident { text } => text.clone(),
+        .Punct { text } => text.clone(),
+        .StrLit { text } => text.clone(),
+        .DocComment { text } => text.clone(),
+        .Other => "",
+    }
+}
+
+priv fn unwrap_option_type(ty: str) -> (bool, str) {
+    let t = ty.trim()
+    if t.starts_with("Option<") && t.ends_with(">") {
+        let inner: view str = t[7..(t.len() - 1)]
+        (true, inner.trim())
+    } else if t.starts_with("std.Option<") && t.ends_with(">") {
+        let inner: view str = t[11..(t.len() - 1)]
+        (true, inner.trim())
+    } else {
+        (false, move t)
+    }
+}
+
+priv fn join_type_tokens(tokens: [Token], start: u64, end: u64) -> str {
+    let out = ""
+    for k in start..end {
+        out.push(token_text(tokens[k]))
+    }
+    out.trim()
+}
+
+priv fn skip_balanced_parens(tokens: [Token], open_idx: u64) -> u64 {
+    let depth = 0u64
+    let i = open_idx
+    while i < tokens.len() {
+        if tok_is_punct(tokens, i, "(") {
+            depth += 1
+        } else if tok_is_punct(tokens, i, ")") {
+            if depth <= 1 {
+                return i
+            }
+            depth -= 1
+        }
+        i += 1
+    }
+    tokens.len()
+}
+
+priv fn skip_balanced_braces(tokens: [Token], open_idx: u64) -> u64 {
+    let depth = 0u64
+    let i = open_idx
+    while i < tokens.len() {
+        if tok_is_punct(tokens, i, "{") {
+            depth += 1
+        } else if tok_is_punct(tokens, i, "}") {
+            if depth <= 1 {
+                return i
+            }
+            depth -= 1
+        }
+        i += 1
+    }
+    tokens.len()
+}
+
+priv struct RawFnHeader {
+    blood_type: str,
+    blood_method: str,
+    self_is_mut: bool,
+    has_this: bool,
+    this_type: str,
+    param_count_total: u64,
+    params: Vec<ParsedParam>,
+    ret_type: str,
+    ret_is_option: bool,
+    has_fails: bool,
+    needs_jni: bool,
+    end_idx: u64,
+}
+
+priv fn parse_param_slice(tokens: [Token], start: u64, end: u64) -> Option<(bool, str, str)> {
+    let i = start
+    let is_mut = false
+    while i < end {
+        if tok_is_ident(tokens, i, "mut") {
+            is_mut = true
+            i += 1
+        } else if tok_is_ident(tokens, i, "move") || tok_is_ident(tokens, i, "view") {
+            i += 1
+        } else {
+            break
+        }
+    }
+    let name = tok_ident(tokens, i)?
+    i += 1
+    if !tok_is_punct(tokens, i, ":") {
+        return .None
+    }
+    let ty = join_type_tokens(tokens, i + 1, end)
+    .Some((is_mut, move name, move ty))
+}
+
+priv fn parse_fn_header(tokens: [Token], fn_idx: u64) -> Option<RawFnHeader> {
+    let ty_name = tok_ident(tokens, fn_idx + 1)?
+    if !tok_is_punct(tokens, fn_idx + 2, ".") {
+        return .None
+    }
+    let meth_name = tok_ident(tokens, fn_idx + 3)?
+    let open = fn_idx + 4
+    if !tok_is_punct(tokens, open, "(") {
+        return .None
+    }
+    let close = skip_balanced_parens(tokens, open)
+    if close >= tokens.len() {
+        return .None
+    }
+
+    let raw_params: Vec<(bool, str, str)> = []
+    let pstart = open + 1
+    let angle = 0u64
+    let bracket = 0u64
+    let paren = 0u64
+    for k in (open + 1)..close {
+        if tok_is_punct(tokens, k, "<") { angle += 1 }
+        else if tok_is_punct(tokens, k, ">") && angle > 0 { angle -= 1 }
+        else if tok_is_punct(tokens, k, "[") { bracket += 1 }
+        else if tok_is_punct(tokens, k, "]") && bracket > 0 { bracket -= 1 }
+        else if tok_is_punct(tokens, k, "(") { paren += 1 }
+        else if tok_is_punct(tokens, k, ")") && paren > 0 { paren -= 1 }
+        else if tok_is_punct(tokens, k, ",") && angle == 0 && bracket == 0 && paren == 0 {
+            if k > pstart {
+                if parse_param_slice(tokens, pstart, k) is .Some(p) {
+                    raw_params.push(move p)
+                }
+            }
+            pstart = k + 1
+        }
+    }
+    if close > pstart {
+        if parse_param_slice(tokens, pstart, close) is .Some(p) {
+            raw_params.push(move p)
+        }
+    }
+
+    let self_is_mut = false
+    let has_this = false
+    let this_type = ""
+    let params: Vec<ParsedParam> = []
+    for idx in 0..raw_params.len() {
+        let p = raw_params[idx]
+        if idx == 0 {
+            self_is_mut = p.0
+        } else if idx == 1 && p.1 == "this" {
+            has_this = true
+            this_type = p.2.clone()
+        } else {
+            let (is_opt, inner) = unwrap_option_type(p.2)
+            params.push(ParsedParam {
+                name: p.1.clone(),
+                type_str: move inner,
+                is_option: is_opt,
+            })
+        }
+    }
+
+    let cur = close + 1
+    let ret_raw = ""
+    if tok_is_punct(tokens, cur, "->") {
+        let rstart = cur + 1
+        let rangle = 0u64
+        let rparen = 0u64
+        let rbracket = 0u64
+        cur = rstart
+        while cur < tokens.len() {
+            if tok_is_punct(tokens, cur, "<") { rangle += 1 }
+            else if tok_is_punct(tokens, cur, ">") && rangle > 0 { rangle -= 1 }
+            else if tok_is_punct(tokens, cur, "(") { rparen += 1 }
+            else if tok_is_punct(tokens, cur, ")") && rparen > 0 { rparen -= 1 }
+            else if tok_is_punct(tokens, cur, "[") { rbracket += 1 }
+            else if tok_is_punct(tokens, cur, "]") && rbracket > 0 { rbracket -= 1 }
+            else if rangle == 0 && rparen == 0 && rbracket == 0 {
+                if tok_is_punct(tokens, cur, "{") ||
+                   tok_is_ident(tokens, cur, "needs") ||
+                   tok_is_ident(tokens, cur, "fails") ||
+                   tok_is_ident(tokens, cur, "where") ||
+                   tok_is_ident(tokens, cur, "requires") ||
+                   tok_is_ident(tokens, cur, "ensures") {
+                    break
+                }
+            }
+            cur += 1
+        }
+        ret_raw = join_type_tokens(tokens, rstart, cur)
+    }
+    if ret_raw == "()" {
+        ret_raw = ""
+    }
+    let (ret_is_opt, ret_type) = if ret_raw.is_empty() {
+        (false, "")
+    } else {
+        unwrap_option_type(ret_raw)
+    }
+
+    let has_fails = false
+    let needs_jni = false
+    while cur < tokens.len() && !tok_is_punct(tokens, cur, "{") {
+        if tok_is_ident(tokens, cur, "needs") && tok_is_punct(tokens, cur + 1, "{") {
+            let bclose = skip_balanced_braces(tokens, cur + 1)
+            for k in (cur + 2)..bclose {
+                if tok_is_ident(tokens, k, "Jni") {
+                    needs_jni = true
+                }
+            }
+            cur = bclose + 1
+        } else if tok_is_ident(tokens, cur, "fails") && tok_is_punct(tokens, cur + 1, "{") {
+            has_fails = true
+            cur = skip_balanced_braces(tokens, cur + 1) + 1
+        } else if tok_is_ident(tokens, cur, "requires") || tok_is_ident(tokens, cur, "ensures") {
+            cur += 1
+            if tok_is_punct(tokens, cur, "{") {
+                cur = skip_balanced_braces(tokens, cur) + 1
+            }
+        } else {
+            cur += 1
+        }
+    }
+
+    .Some(RawFnHeader {
+        blood_type: move ty_name,
+        blood_method: move meth_name,
+        self_is_mut,
+        has_this,
+        this_type: move this_type,
+        param_count_total: raw_params.len(),
+        params: move params,
+        ret_type: move ret_type,
+        ret_is_option: ret_is_opt,
+        has_fails,
+        needs_jni,
+        end_idx: close + 1,
+    })
+}
+
+priv fn spec_key(ns_name: str, ty: str) -> str {
+    if ns_name.is_empty() { ty.clone() } else { "$ns_name::$ty" }
+}
+
+pub fn SourceScan.new() -> SourceScan {
+    SourceScan {
+        namespace_name: "",
+        dotted_paths: [],
+        identifiers: Set.new(),
+        extended: [],
+        default_keys: Set.new(),
+        pending_overrides: Map.new(),
+    }
+}
+
+pub fn SourceScan.mentions(scan: SourceScan, ident: str) -> bool {
+    scan.identifiers.contains(ident)
+}
+
+/// Parses one Blood source file's text and merges its findings into `scan`.
+pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenError } {
+    let tokens = tokenize(code)
+    let cur_ns = ""
+    let pending_extend: Option<str> = .None
+    let pending_override: Option<OverrideDirective> = .None
+    let i = 0u64
+    while i < tokens.len() {
+        match tokens[i] {
+            .DocComment { text } => {
+                if parse_extend_directive(text)? is .Some(base) {
+                    pending_extend = .Some(move base)
+                }
+                if parse_override_directive(text)? is .Some(ov) {
+                    pending_override = .Some(move ov)
+                }
+                i += 1
+            }
+            .Punct { text } if text == "@" => {
+                i += 1
+                if i < tokens.len() && tok_ident(tokens, i).is_some() {
+                    i += 1
+                    if tok_is_punct(tokens, i, "(") {
+                        i = skip_balanced_parens(tokens, i) + 1
+                    }
+                }
+            }
+            .Ident { text } if text == "pub" || text == "priv" => {
+                i += 1
+            }
+            .Ident { text } if text == "namespace" => {
+                let parts: Vec<str> = []
+                let j = i + 1
+                if tok_ident(tokens, j) is .Some(first) {
+                    parts.push(move first)
+                    j += 1
+                    while tok_is_punct(tokens, j, ".") {
+                        if tok_ident(tokens, j + 1) is .Some(seg) {
+                            parts.push(move seg)
+                            j += 2
+                        } else {
+                            break
+                        }
+                    }
+                }
+                cur_ns = std.text.join(parts, ".")
+                if scan.namespace_name.is_empty() && !cur_ns.is_empty() {
+                    scan.namespace_name = cur_ns.clone()
+                }
+                pending_extend = .None
+                pending_override = .None
+                i = j
+            }
+            .Ident { text } if text == "struct" => {
+                if tok_ident(tokens, i + 1) is .Some(struct_name) {
+                    scan.identifiers.insert(struct_name.clone())
+                    if std.mem.take(mut pending_extend) is .Some(base_java) {
+                        scan.extended.push(ExtendedSpec {
+                            blood_namespace: cur_ns.clone(),
+                            blood_type: move struct_name,
+                            base_java: move base_java,
+                            has_default: false,
+                            overrides: [],
+                        })
+                    }
+                    i += 2
+                } else {
+                    pending_extend = .None
+                    i += 1
+                }
+                pending_override = .None
+            }
+            .Ident { text } if text == "fn" => {
+                let ov_dir = std.mem.take(mut pending_override)
+                pending_extend = .None
+                if parse_fn_header(tokens, i) is .Some(hdr) {
+                    scan.identifiers.insert(hdr.blood_type.clone())
+                    scan.identifiers.insert(hdr.blood_method.clone())
+                    if hdr.blood_method == "default" && hdr.param_count_total == 0 {
+                        scan.default_keys.insert(spec_key(cur_ns, hdr.blood_type))
+                        scan.default_keys.insert(hdr.blood_type.clone())
+                    }
+                    if ov_dir is .Some(dir) {
+                        let key = spec_key(cur_ns, hdr.blood_type)
+                        let ov = OverrideSpec {
+                            blood_type: hdr.blood_type.clone(),
+                            blood_method: hdr.blood_method.clone(),
+                            self_is_mut: hdr.self_is_mut,
+                            has_this: hdr.has_this,
+                            this_type: hdr.this_type.clone(),
+                            params: move hdr.params,
+                            ret_type: hdr.ret_type.clone(),
+                            ret_is_option: hdr.ret_is_option,
+                            has_fails: hdr.has_fails,
+                            needs_jni: hdr.needs_jni,
+                            explicit_java_sig: move dir.explicit_java_sig,
+                            call_super: dir.call_super,
+                        }
+                        scan.pending_overrides.push_entry(move key, move ov)
+                    }
+                    i = hdr.end_idx
+                } else {
+                    i += 1
+                }
+            }
+            .Ident { text } => {
+                if text != "enum" && text != "const" && text != "test" && text != "trait" && text != "impl" &&
+                   text != "service" && text != "layer" && text != "linear" {
+                    // Identifiers inside expressions/signatures do not clear pending doc comments
+                    // unless they start a different item.
+                } else {
+                    pending_extend = .None
+                    pending_override = .None
+                }
+                scan.identifiers.insert(text.clone())
+                let parts: Vec<str> = [text.clone()]
+                let j = i + 1
+                while tok_is_punct(tokens, j, ".") {
+                    if tok_ident(tokens, j + 1) is .Some(seg) {
+                        scan.identifiers.insert(seg.clone())
+                        parts.push(move seg)
+                        j += 2
+                    } else {
+                        break
+                    }
+                }
+                if parts.len() >= 2 {
+                    scan.dotted_paths.push(std.text.join(parts, "."))
+                }
+                i = j
+            }
+            _ => {
+                i += 1
+            }
+        }
+    }
+}
+
+/// Attaches discovered `default()` functions and `@java_override` methods to `@java_extend` specs.
+pub fn SourceScan.finalize(mut scan: SourceScan) {
+    for idx in 0..scan.extended.len() {
+        let key = spec_key(scan.extended[idx].blood_namespace, scan.extended[idx].blood_type)
+        let ty = scan.extended[idx].blood_type.clone()
+        if scan.default_keys.contains(key) || scan.default_keys.contains(ty) {
+            scan.extended[idx].has_default = true
+        }
+        if scan.pending_overrides.remove(key) is .Some(ovs) {
+            for ov in move ovs {
+                scan.extended[idx].overrides.push(move ov)
+            }
+        }
+    }
+}
+
+priv fn walk_source_dir(mut scan: SourceScan, dir: str) needs { std.sys.Fs } fails { BindgenError } {
+    let entries = std.sys.Fs.list(dir) catch {
+        err => fail .Io { path: dir.clone(), message: "${err.kind}" },
+    }
+    for entry in entries {
+        if entry.name == "gen" || entry.name.starts_with(".") {
+            continue
+        }
+        let full = std.path.join(dir, entry.name)
+        match entry.kind {
+            .Dir => walk_source_dir(mut scan, full)?,
+            .File if entry.name.ends_with(".blood") => {
+                let text = std.sys.Fs.read_text(full) catch {
+                    std.Malformed { .. } => fail .Io { path: full.clone(), message: "file is not valid UTF-8" },
+                    err => fail .Io { path: full.clone(), message: "${err.kind}" },
+                }
+                scan.add_source(text)?
+            }
+            _ => (),
+        }
+    }
+}
+
+/// Recursively scans all `.blood` files under `dir`, skipping `gen/` and hidden directories.
+pub fn SourceScan.from_dir(dir: str) -> SourceScan needs { std.sys.Fs } fails { BindgenError } {
+    let scan = SourceScan.new()
+    walk_source_dir(mut scan, dir)?
+    scan.finalize()
+    scan
+}

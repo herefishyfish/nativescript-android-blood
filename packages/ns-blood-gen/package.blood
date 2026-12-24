@@ -1,0 +1,11 @@
+Package {
+    name: "ns_blood_gen"
+    entry: "ns.blood.gen.main"
+    src: "src"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "ns_android_metadata", caps: [.Fs] },
+        Dep { name: "ns_android_bindgen", caps: [.Fs] },
+        Dep { name: "ns_sbg_emit", caps: [.Fs] },
+    ]
+}

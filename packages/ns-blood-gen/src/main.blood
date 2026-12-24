@@ -1,0 +1,179 @@
+/// CLI that generates pure-Blood Android bindings, dispatch code, Java proxies, and R8 keep rules.
+namespace ns.blood.gen
+
+priv struct CliConfig {
+    metadata_dir: str,
+    src_dir: str,
+    out_blood_dir: str,
+    out_java_dir: str,
+    out_keep_rules: str,
+    classes: Vec<str>,
+}
+
+priv enum CliError {
+    Message { message: str },
+}
+
+priv fn parse_csv(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.is_empty() {
+        return out
+    }
+    for part in s.split(",") {
+        let t = part.trim()
+        if !t.is_empty() {
+            out.push(move t)
+        }
+    }
+    out
+}
+
+priv fn parse_args(args: Vec<str>) -> CliConfig fails { CliError } {
+    let metadata_dir = ""
+    let src_dir = ""
+    let out_blood_dir = ""
+    let out_java_dir = ""
+    let out_keep_rules = ""
+    let classes: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let flag = args[i]
+        if i + 1 >= args.len() {
+            fail .Message { message: "missing value for $flag" }
+        }
+        let val = args[i + 1]
+        match flag {
+            "--metadata-dir" => metadata_dir = val.clone(),
+            "--src-dir" => src_dir = val.clone(),
+            "--out-blood-dir" => out_blood_dir = val.clone(),
+            "--out-java-dir" => out_java_dir = val.clone(),
+            "--out-keep-rules" => out_keep_rules = val.clone(),
+            "--classes" => {
+                for p in parse_csv(val) {
+                    classes.push(p.clone())
+                }
+            }
+            _ => fail .Message { message: "unknown argument: $flag" },
+        }
+        i += 2
+    }
+    if metadata_dir.is_empty() { fail .Message { message: "missing required flag --metadata-dir" } }
+    if src_dir.is_empty() { fail .Message { message: "missing required flag --src-dir" } }
+    if out_blood_dir.is_empty() { fail .Message { message: "missing required flag --out-blood-dir" } }
+    if out_java_dir.is_empty() { fail .Message { message: "missing required flag --out-java-dir" } }
+    if out_keep_rules.is_empty() { fail .Message { message: "missing required flag --out-keep-rules" } }
+    CliConfig {
+        metadata_dir: move metadata_dir,
+        src_dir: move src_dir,
+        out_blood_dir: move out_blood_dir,
+        out_java_dir: move out_java_dir,
+        out_keep_rules: move out_keep_rules,
+        classes: move classes,
+    }
+}
+
+priv fn format_metadata_err(e: ns.android.metadata.MetadataError) -> str {
+    match e {
+        .UnsupportedFormat { found } => "unsupported metadata format: $found",
+        .Malformed { message } => "malformed metadata: $message",
+        .Io { path, message } => "metadata io error at $path: $message",
+    }
+}
+
+priv fn format_bindgen_err(e: ns.android.bindgen.BindgenError) -> str {
+    match e {
+        .ClassNotFound { name } => "class not found: $name",
+        .InvalidDirective { message } => "invalid directive: $message",
+        .OverrideError { message } => "override error: $message",
+        .Io { path, message } => "io error at $path: $message",
+        .Metadata { message } => "metadata error: $message",
+    }
+}
+
+priv fn format_sbg_err(e: ns.sbg.SbgError) -> str {
+    match e {
+        .InvalidSignature { sig } => "invalid signature: $sig",
+        .Io { path, message } => "sbg io error at $path: $message",
+        .Json { message } => "sbg json error: $message",
+    }
+}
+
+priv fn clean_blood_dir(dir: str) needs { std.sys.Fs } fails { CliError } {
+    let exists = std.sys.Fs.exists(dir) catch {
+        err => fail .Message { message: "cannot stat $dir: ${err.kind}" },
+    }
+    if exists {
+        let entries = std.sys.Fs.list(dir) catch {
+            err => fail .Message { message: "cannot list $dir: ${err.kind}" },
+        }
+        for entry in entries {
+            if entry.kind == .File && entry.name.ends_with(".blood") {
+                let path = std.path.join(dir, entry.name)
+                std.sys.Fs.remove(path) catch {
+                    err => fail .Message { message: "cannot remove $path: ${err.kind}" },
+                }
+            }
+        }
+    } else {
+        std.sys.Fs.make_dir_all(dir) catch {
+            err => fail .Message { message: "cannot create $dir: ${err.kind}" },
+        }
+    }
+}
+
+priv fn run(cfg: CliConfig) needs { std.sys.Fs } fails { CliError } {
+    let metadata = ns.android.metadata.Metadata.load_dir(cfg.metadata_dir) catch {
+        err => fail .Message { message: format_metadata_err(err) },
+    }
+    let scan = ns.android.bindgen.SourceScan.from_dir(cfg.src_dir) catch {
+        err => fail .Message { message: format_bindgen_err(err) },
+    }
+    let out = ns.android.bindgen.generate(metadata, cfg.classes, scan) catch {
+        err => fail .Message { message: format_bindgen_err(err) },
+    }
+
+    clean_blood_dir(cfg.out_blood_dir)?
+    let bindings_path = std.path.join(cfg.out_blood_dir, "bindings.blood")
+    std.sys.write_text(bindings_path, out.bindings_blood) catch {
+        err => fail .Message { message: "cannot write $bindings_path: ${err.kind}" },
+    }
+    let dispatch_path = std.path.join(cfg.out_blood_dir, "dispatch.blood")
+    std.sys.write_text(dispatch_path, out.dispatch_blood) catch {
+        err => fail .Message { message: "cannot write $dispatch_path: ${err.kind}" },
+    }
+
+    let _ = ns.sbg.write_proxies(out.manifest, cfg.out_java_dir) catch {
+        err => fail .Message { message: format_sbg_err(err) },
+    }
+
+    let keep_norm = cfg.out_keep_rules.replace("\\", "/")
+    let parent = try std.path.parent(keep_norm)
+    if parent is .Ok(dir) {
+        if !dir.is_empty() {
+            std.sys.Fs.make_dir_all(dir) catch {
+                err => fail .Message { message: "cannot create $dir: ${err.kind}" },
+            }
+        }
+    }
+    std.sys.write_text(cfg.out_keep_rules, out.keep_rules) catch {
+        err => fail .Message { message: "cannot write ${cfg.out_keep_rules}: ${err.kind}" },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let cfg = match try parse_args(args) {
+        .Ok(c) => c,
+        .Err(.Message { message }) => {
+            std.sys.Stdio.eprintln("ns-blood-gen: $message")
+            return 1u8
+        }
+    }
+    match try run(cfg) {
+        .Ok(_) => 0u8,
+        .Err(.Message { message }) => {
+            std.sys.Stdio.eprintln("ns-blood-gen: $message")
+            1u8
+        }
+    }
+}

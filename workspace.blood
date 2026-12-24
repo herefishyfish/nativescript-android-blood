@@ -3,5 +3,7 @@
         "packages/ns-android-metadata",
         "packages/ns-android-runtime",
         "packages/ns-sbg-emit",
+        "packages/ns-android-bindgen",
+        "packages/ns-blood-gen",
     ]
 }

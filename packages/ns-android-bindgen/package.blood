@@ -1,0 +1,10 @@
+Package {
+    name: "ns_android_bindgen"
+    src: "src"
+    caps: [.Fs]
+    test_caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "ns_android_metadata", caps: [.Fs] },
+        Dep { name: "ns_sbg_emit", caps: [.Fs] },
+    ]
+}

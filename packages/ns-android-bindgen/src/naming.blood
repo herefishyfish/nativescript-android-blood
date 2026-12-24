@@ -1,0 +1,218 @@
+/// How Java names become Blood identifiers, paths, and overload suffixes.
+namespace ns.android.bindgen
+
+const KEYWORDS: [str; 72] = [
+    "abstract", "as", "async", "await", "become", "box", "break", "bundle",
+    "catch", "const", "continue", "crate", "defer", "do", "dyn", "else",
+    "ensures", "enum", "errdefer", "extern", "fail", "fails", "false", "final",
+    "fn", "for", "from", "gen", "if", "impl", "in", "is",
+    "layer", "let", "linear", "loop", "macro", "match", "mod", "move",
+    "mut", "namespace", "needs", "override", "priv", "provide", "pub", "recur",
+    "ref", "region", "requires", "return", "Self", "self", "service", "shareable",
+    "static", "struct", "super", "test", "trait", "true", "try", "type",
+    "typeof", "unsafe", "unsized", "use", "view", "virtual", "where", "while",
+]
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+priv fn is_ascii_lower(b: u8) -> bool {
+    b >= 'a' && b <= 'z'
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_upper(b) || is_ascii_lower(b) || is_ascii_digit(b)
+}
+
+priv fn to_ascii_lower(b: u8) -> u8 {
+    if is_ascii_upper(b) { b + 32u8 } else { b }
+}
+
+priv fn is_keyword(name: str) -> bool {
+    for kw in KEYWORDS {
+        if kw == name {
+            return true
+        }
+    }
+    name == "yield" || name == "while"
+}
+
+priv fn push_byte_as_str(mut out: std.bytes.Bytes, b: u8) {
+    out.push_byte(b)
+}
+
+/// Converts a raw Java name into a valid non-keyword Blood identifier.
+pub fn identifier(name: str) -> str {
+    let bytes = std.bytes.of_str(name)
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 2)
+    if bytes.len() == 0 {
+        return "_"
+    }
+    let first = bytes[0]
+    if is_ascii_digit(first) {
+        out.push_byte('_')
+    }
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if is_ascii_alnum(b) || b >= 128u8 {
+            push_byte_as_str(mut out, b)
+        } else {
+            out.push_byte('_')
+        }
+    }
+    let res = out.to_str() ?? "_"
+    if is_keyword(res) || res == "_" {
+        res.push("_")
+    }
+    res
+}
+
+/// Converts camelCase / PascalCase / ACRONYM names to snake_case.
+pub fn snake_case(name: str) -> str {
+    let bytes = std.bytes.of_str(name)
+    let n = bytes.len()
+    let out = std.bytes.Bytes.with_capacity(n + 8)
+    for i in 0..n {
+        let b = bytes[i]
+        if is_ascii_upper(b) && i > 0 && bytes[i - 1] != '_' {
+            let starts_word = !is_ascii_upper(bytes[i - 1])
+            let ends_acronym = i + 1 < n && is_ascii_lower(bytes[i + 1])
+            if starts_word || ends_acronym {
+                out.push_byte('_')
+            }
+        }
+        out.push_byte(to_ascii_lower(b))
+    }
+    out.to_str() ?? ""
+}
+
+/// The Blood method name for a Java method before overload disambiguation.
+pub fn method_name(java: str) -> str {
+    match java {
+        "<init>" => "new",
+        "clone" => "java_clone",
+        "default" => "java_default",
+        "from_raw" => "java_from_raw",
+        "as_raw" => "java_as_raw",
+        "downgrade" => "java_downgrade",
+        "global" => "java_global",
+        _ => identifier(snake_case(java)),
+    }
+}
+
+/// The Blood name for a Java static field accessor.
+pub fn field_name(java: str) -> str {
+    identifier(java)
+}
+
+/// The Blood accessor name for a Java instance field.
+pub fn instance_field_name(java: str) -> str {
+    let bytes = std.bytes.of_str(java)
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 6)
+    out.push_str("field_")
+    for b in bytes {
+        if is_ascii_alnum(b) || b >= 128u8 {
+            out.push_byte(b)
+        } else {
+            out.push_byte('_')
+        }
+    }
+    out.to_str() ?? "field_"
+}
+
+/// The Blood struct name for a JNI class name: `android/view/View$OnClickListener` -> `View_OnClickListener`.
+pub fn type_name(jni_name: str) -> str {
+    let slash = try std.text.rfind(jni_name, "/")
+    match slash {
+        .Ok(pos) => {
+            let tail: view str = jni_name[(pos + 1)..jni_name.len()]
+            identifier(tail.to_owned())
+        }
+        .Err(_) => identifier(jni_name),
+    }
+}
+
+/// The Blood namespace segments for a JNI class name.
+pub fn namespace_parts(jni_name: str) -> Vec<str> {
+    let parts = jni_name.split("/")
+    let out: Vec<str> = []
+    if parts.len() <= 1 {
+        return out
+    }
+    for i in 0..(parts.len() - 1) {
+        out.push(identifier(parts[i]))
+    }
+    out
+}
+
+/// The dotted Blood namespace path for a JNI class name: `android/view/View` -> `android.view`.
+pub fn namespace_path(jni_name: str) -> str {
+    std.text.join(namespace_parts(jni_name), ".")
+}
+
+/// The full dotted Blood path for a JNI class name: `java/lang/ref/WeakReference` -> `java.lang.ref_.WeakReference`.
+pub fn full_blood_path(jni_name: str) -> str {
+    let ns = namespace_path(jni_name)
+    let ty = type_name(jni_name)
+    if ns.is_empty() { ty } else { "$ns.$ty" }
+}
+
+/// The Blood primitive type for a Java primitive.
+pub fn primitive_blood_type(p: ns.android.metadata.Primitive) -> str {
+    match p {
+        .Byte => "i8",
+        .Short => "i16",
+        .Int => "i32",
+        .Long => "i64",
+        .Float => "f32",
+        .Double => "f64",
+        .Boolean => "bool",
+        .Char => "u16",
+    }
+}
+
+/// The suffix added to distinguish overloaded Java methods in Blood.
+pub fn overload_suffix(ty: ns.android.metadata.JType) -> str {
+    match ty {
+        .Primitive(p) => p.java_name(),
+        .Class { simple_name, .. } => snake_case(simple_name),
+        .Array { dims, elem } => {
+            let out = overload_suffix(elem.view())
+            for _ in 0..dims {
+                out.push("_array")
+            }
+            out
+        }
+        .Unknown => "unknown",
+    }
+}
+
+/// Formats `s` as a quoted Blood string literal, escaping `$` so Blood interpolation stays off.
+pub fn blood_str_literal(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 4)
+    out.push_byte('"')
+    for b in bytes {
+        match b {
+            '\\' => { out.push_byte('\\'); out.push_byte('\\') },
+            '"' => { out.push_byte('\\'); out.push_byte('"') },
+            '\n' => { out.push_byte('\\'); out.push_byte('n') },
+            '\r' => { out.push_byte('\\'); out.push_byte('r') },
+            '\t' => { out.push_byte('\\'); out.push_byte('t') },
+            '$' => { out.push_byte('$'); out.push_byte('$') },
+            _ => out.push_byte(b),
+        }
+    }
+    out.push_byte('"')
+    out.to_str() ?? "\"\""
+}
+
+/// Normalizes a dotted or slash Java class name to JNI slash form.
+pub fn to_jni_class_name(name: str) -> str {
+    name.replace(".", "/")
+}

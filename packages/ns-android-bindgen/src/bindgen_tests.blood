@@ -1,0 +1,246 @@
+namespace ns.android.bindgen
+
+priv fn fixture_dir() -> str needs { std.sys.Fs } {
+    if (std.sys.Fs.exists("packages/ns-android-metadata/tests/fixture/treeNodeStream.dat") ?? false) {
+        "packages/ns-android-metadata/tests/fixture"
+    } else if (std.sys.Fs.exists("../ns-android-metadata/tests/fixture/treeNodeStream.dat") ?? false) {
+        "../ns-android-metadata/tests/fixture"
+    } else {
+        "tests/fixture"
+    }
+}
+
+priv fn load_fixture() -> ns.android.metadata.Metadata needs { std.sys.Fs } fails { ns.android.metadata.MetadataError } {
+    ns.android.metadata.Metadata.load_dir(fixture_dir())?
+}
+
+priv fn hello_blood_source() -> str {
+    let s = "namespace hello_blood\n\n"
+    s.push("/// @java_extend(\"android.app.Activity\")\n")
+    s.push("pub struct MainActivity {\n")
+    s.push("    pub count: i32,\n")
+    s.push("}\n\n")
+    s.push("pub fn MainActivity.default() -> MainActivity {\n")
+    s.push("    MainActivity { count: 0i32 }\n")
+    s.push("}\n\n")
+    s.push("/// @java_override\n")
+    s.push("pub fn MainActivity.on_create(\n")
+    s.push("    mut me: MainActivity,\n")
+    s.push("    this: android.app.Activity,\n")
+    s.push("    _saved: Option<android.os.Bundle>,\n")
+    s.push(") needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    s.push("    let ctx = this.as_context()\n")
+    s.push("    let layout = android.widget.LinearLayout.new(ctx)?\n")
+    s.push("    layout.set_orientation(android.widget.LinearLayout.VERTICAL()?)?\n")
+    s.push("    layout.set_gravity(android.view_.Gravity.CENTER()?)?\n")
+    s.push("    let label = android.widget.TextView.new(ctx)?\n")
+    s.push("    label.set_text(\"Hello Blood\")?\n")
+    s.push("    let button = com.google.android.material.button.MaterialButton.new(ctx)?\n")
+    s.push("    button.set_text(\"Tap me\")?\n")
+    s.push("    let listener = CountTaps { label_weak: label.downgrade()?, taps: 0i32 }.into_java()?\n")
+    s.push("    button.set_on_click_listener(listener)?\n")
+    s.push("    let lp = android.view_.ViewGroup_LayoutParams.new_int_int(\n")
+    s.push("        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,\n")
+    s.push("        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,\n")
+    s.push("    )?\n")
+    s.push("    layout.add_view_view_layout_params(label.as_view(), lp)?\n")
+    s.push("    layout.add_view_view_layout_params(button.as_view(), lp)?\n")
+    s.push("    let bar = com.google.android.material.snackbar.Snackbar.make(\n")
+    s.push("        button.as_view(), \"hi\", com.google.android.material.snackbar.BaseTransientBottomBar.LENGTH_SHORT()?\n")
+    s.push("    )?\n")
+    s.push("    bar.show()?\n")
+    s.push("}\n\n")
+    s.push("/// @java_extend(\"android.view.View")
+    s.push("$$")
+    s.push("OnClickListener\")\n")
+    s.push("pub struct CountTaps {\n")
+    s.push("    pub label_weak: ns.android.runtime.WeakRef,\n")
+    s.push("    pub taps: i32,\n")
+    s.push("}\n\n")
+    s.push("/// @java_override\n")
+    s.push("pub fn CountTaps.on_click(mut me: CountTaps, v: android.view_.View) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    s.push("    me.taps += 1i32\n")
+    s.push("}\n")
+    s
+}
+
+test "naming handles camelCase, acronyms, keywords, nested types, and escaping" {
+    assert method_name("setOnClickListener") == "set_on_click_listener"
+    assert method_name("getURLName") == "get_url_name"
+    assert method_name("getX") == "get_x"
+    assert method_name("type") == "type_"
+    assert method_name("fn") == "fn_"
+    assert method_name("needs") == "needs_"
+    assert method_name("view") == "view_"
+    assert method_name("<init>") == "new"
+    assert method_name("clone") == "java_clone"
+    assert method_name("default") == "java_default"
+    assert method_name("from_raw") == "java_from_raw"
+    assert method_name("as_raw") == "java_as_raw"
+    assert method_name("downgrade") == "java_downgrade"
+    assert method_name("global") == "java_global"
+    assert method_name("access$$000") == "access_000"
+    assert type_name("android/view/View$$OnClickListener") == "View_OnClickListener"
+    assert namespace_path("android/view/View") == "android.view_"
+    assert full_blood_path("java/lang/ref/WeakReference") == "java.lang.ref_.WeakReference"
+    assert field_name("WRAP_CONTENT") == "WRAP_CONTENT"
+    assert instance_field_name("mFlags") == "field_mFlags"
+    assert primitive_blood_type(.Int) == "i32"
+    assert primitive_blood_type(.Boolean) == "bool"
+    assert primitive_blood_type(.Char) == "u16"
+    assert blood_str_literal("a/View$$Cb") == "\"a/View$$$$Cb\""
+}
+
+test "source scanner parses extends, overrides, default, and skips gen dir" {
+    let scan = SourceScan.new()
+    let src = "namespace demo.app\n"
+    src.push("/// @java_extend(\"android.app.Activity\")\n")
+    src.push("pub struct MyAct {}\n")
+    src.push("pub fn MyAct.default() -> MyAct { MyAct {} }\n")
+    src.push("/// @java_override(\"onCreate(Landroid/os/Bundle;)V\", super = \"after\")\n")
+    src.push("pub fn MyAct.on_create(mut me: MyAct, this: android.app.Activity, saved: Option<android.os.Bundle>) needs { Jni } fails { JavaError } {}\n")
+    scan.add_source(src)?
+    scan.finalize()
+
+    assert scan.namespace_name == "demo.app"
+    assert scan.mentions("MyAct")
+    assert scan.mentions("on_create")
+    assert scan.extended.len() == 1
+    assert scan.extended[0].blood_type == "MyAct"
+    assert scan.extended[0].base_java == "android.app.Activity"
+    assert scan.extended[0].has_default
+    assert scan.extended[0].overrides.len() == 1
+    let ov = scan.extended[0].overrides[0]
+    assert ov.self_is_mut
+    assert ov.has_this
+    assert ov.params.len() == 1
+    assert ov.params[0].is_option
+    assert ov.params[0].type_str == "android.os.Bundle"
+    assert ov.has_fails
+    assert ov.needs_jni
+    assert ov.explicit_java_sig == .Some("onCreate(Landroid/os/Bundle;)V")
+    assert ov.call_super == .Some(.After)
+
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("ns-bindgen-scan-")?
+        defer tmp.close_quiet()
+        let src_dir = tmp.join("src")?
+        let gen_dir = std.path.join(src_dir, "gen")
+        std.sys.Fs.make_dir_all(gen_dir)?
+        std.sys.write_text(std.path.join(src_dir, "app.blood"), src)?
+        std.sys.write_text(std.path.join(gen_dir, "ignored.blood"), "namespace bogus\n/// @java_extend(\"android.view.View\")\npub struct Ignored {}\n")?
+
+        let dir_scan = SourceScan.from_dir(src_dir)?
+        assert dir_scan.extended.len() == 1
+        assert dir_scan.extended[0].blood_type == "MyAct"
+    }
+}
+
+test "generate emits bindings, dispatch, manifest, and keep rules for hello_blood" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+        let scan = SourceScan.new()
+        scan.add_source(hello_blood_source())?
+        scan.finalize()
+
+        let out = generate(metadata, [], scan)?
+        assert out.bindings_blood.contains("namespace android.widget")
+        assert out.bindings_blood.contains("namespace android.view_")
+        assert out.bindings_blood.contains("pub struct TextView { pub raw: u64 }")
+        assert out.bindings_blood.contains("pub struct MaterialButton { pub raw: u64 }")
+        assert out.bindings_blood.contains("pub fn MaterialButton.set_text(obj: MaterialButton, a0: str)")
+        assert out.bindings_blood.contains("pub fn MaterialButton.set_on_click_listener(obj: MaterialButton, a0: android.view_.View_OnClickListener)")
+        assert out.bindings_blood.contains("pub fn LinearLayout.VERTICAL() -> i32")
+        assert out.bindings_blood.contains("pub fn Gravity.CENTER() -> i32")
+        assert out.bindings_blood.contains("pub fn ViewGroup_LayoutParams.WRAP_CONTENT() -> i32")
+        assert out.bindings_blood.contains("pub fn Snackbar.make(a0: android.view_.View, a1: str, a2: i32)")
+        assert out.bindings_blood.contains("pub fn BaseTransientBottomBar.LENGTH_SHORT() -> i32")
+        assert out.bindings_blood.contains("pub fn Activity.as_context(obj: Activity) -> android.content.Context")
+        assert out.bindings_blood.contains("android/view/View$$$$OnClickListener")
+        assert !out.bindings_blood.contains("java.lang.CharSequence")
+
+        assert out.dispatch_blood.contains("priv enum NsProxyInstance")
+        assert out.dispatch_blood.contains("pub fn MainActivity.into_java(move item: MainActivity)")
+        assert out.dispatch_blood.contains("pub fn CountTaps.into_java(move item: CountTaps)")
+        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_initInstance")
+        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_callVoid")
+        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_callObject")
+        assert out.dispatch_blood.contains("Java_com_tns_BloodRuntime_releaseInstance")
+        assert out.dispatch_blood.contains("let a_0: Option<android.os.Bundle>")
+
+        assert out.manifest.classes.len() == 2
+        assert out.manifest.classes[0].proxy == "com/tns/gen/android/app/Activity_MainActivity"
+        assert out.manifest.classes[0].methods.len() == 1
+        assert out.manifest.classes[0].methods[0].signature == "(Landroid/os/Bundle;)V"
+        assert out.manifest.classes[0].methods[0].call_super == .Before
+        assert out.manifest.classes[1].proxy == "com/tns/gen/android/view/View_OnClickListener_CountTaps"
+        assert out.manifest.classes[1].is_interface
+        assert out.manifest.classes[1].methods[0].is_abstract
+
+        assert out.keep_rules.contains("-keep class com.tns.BloodRuntime { *; }")
+        assert out.keep_rules.contains("-keep class com.tns.gen.** { *; }")
+        assert out.keep_rules.contains("-keep class android.app.Activity { public protected *; }")
+        assert out.keep_rules.contains("-keep class android.view.View$$OnClickListener { public protected *; }")
+    }
+}
+
+test "override resolution rejects bad names, final classes, final methods, and invalid super" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+
+        let bad_method = SourceScan.new()
+        bad_method.add_source("namespace t\n/// @java_extend(\"android.app.Activity\")\npub struct A {}\n/// @java_override\npub fn A.on_craete(a: A) {}\n")?
+        bad_method.finalize()
+        assert (try generate(metadata, [], bad_method)).is_err()
+
+        let final_cls = SourceScan.new()
+        final_cls.add_source("namespace t\n/// @java_extend(\"android.os.Bundle\")\npub struct B {}\n")?
+        final_cls.finalize()
+        assert (try generate(metadata, [], final_cls)).is_err()
+
+        let final_meth = SourceScan.new()
+        final_meth.add_source("namespace t\n/// @java_extend(\"android.app.Activity\")\npub struct C {}\n/// @java_override\npub fn C.run_on_ui_thread(c: C, r: java.lang.Runnable) {}\n")?
+        final_meth.finalize()
+        assert (try generate(metadata, [], final_meth)).is_err()
+
+        let super_abs = SourceScan.new()
+        super_abs.add_source("namespace t\n/// @java_extend(\"android.view.View$$OnClickListener\")\npub struct L {}\n/// @java_override(super = \"after\")\npub fn L.on_click(l: L, v: android.view_.View) {}\n")?
+        super_abs.finalize()
+        assert (try generate(metadata, [], super_abs)).is_err()
+    }
+}
+
+test "override resolution disambiguates overloads and handles non-void returns" {
+    provide { std.sys.SystemFs } {
+        let metadata = load_fixture()?
+        let scan = SourceScan.new()
+        let src = "namespace t\n"
+        src.push("/// @java_extend(\"android.view.ViewGroup\")\n")
+        src.push("pub struct MyGroup {}\n")
+        src.push("/// @java_override\n")
+        src.push("pub fn MyGroup.add_view(mut me: MyGroup, v: android.view_.View, idx: i32) {}\n")
+        src.push("/// @java_override\n")
+        src.push("pub fn MyGroup.add_view(mut me: MyGroup, v: android.view_.View, lp: android.view_.ViewGroup_LayoutParams) {}\n")
+        src.push("/// @java_extend(\"android.widget.Button\")\n")
+        src.push("pub struct MyBtn {}\n")
+        src.push("/// @java_override\n")
+        src.push("pub fn MyBtn.on_touch_event(mut me: MyBtn, ev: android.view_.MotionEvent) -> bool { true }\n")
+        scan.add_source(src)?
+        scan.finalize()
+
+        let out = generate(metadata, [], scan)?
+        assert out.manifest.classes.len() == 2
+        let group = out.manifest.classes[0]
+        assert group.methods.len() == 2
+        assert group.methods[0].signature == "(Landroid/view/View;I)V"
+        assert group.methods[0].dispatch == "addView"
+        assert group.methods[1].signature == "(Landroid/view/View;Landroid/view/ViewGroup$$LayoutParams;)V"
+        assert group.methods[1].dispatch == "addView_2"
+
+        let btn = out.manifest.classes[1]
+        assert btn.methods.len() == 1
+        assert btn.methods[0].signature == "(Landroid/view/MotionEvent;)Z"
+        assert btn.methods[0].call_super == .Never
+        assert out.dispatch_blood.contains("ns.android.runtime.Jni.box_bool(ret_val)?")
+    }
+}
