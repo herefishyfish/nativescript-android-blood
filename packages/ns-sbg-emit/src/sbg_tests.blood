@@ -57,7 +57,7 @@ priv fn listener_fixture() -> ExtendedClass {
     }
 }
 
-test "activity subclass emits extends, super guard, pending ptr, and finalize" {
+test "activity subclass emits extends, super guard, registerInstance, and handle without finalize" {
     let cls = activity_fixture()
     assert cls.proxy == "com/tns/gen/android/app/Activity_MainActivity"
     let actual = java_proxy(cls)?
@@ -69,7 +69,7 @@ test "activity subclass emits extends, super guard, pending ptr, and finalize" {
     expected.push("    private final long __bloodPtr;\n\n")
     expected.push("    public Activity_MainActivity() {\n")
     expected.push("        super();\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.initInstance(\"MainActivity\", this, com.tns.BloodRuntime.takePendingPtr());\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"MainActivity\", this);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    protected void onCreate(android.os.Bundle arg0) {\n")
@@ -80,13 +80,12 @@ test "activity subclass emits extends, super guard, pending ptr, and finalize" {
     expected.push("        super.onCreate(arg0);\n")
     expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"onCreate\", arg0);\n")
     expected.push("    }\n\n")
-    expected.push("    @Override\n")
-    expected.push("    protected void finalize() throws Throwable {\n")
-    expected.push("        com.tns.BloodRuntime.releaseInstance(this.__bloodPtr);\n")
-    expected.push("        super.finalize();\n")
+    expected.push("    public long __bloodHandle() {\n")
+    expected.push("        return this.__bloodPtr;\n")
     expected.push("    }\n")
     expected.push("}\n")
     assert actual == expected
+    assert !actual.contains("finalize")
 }
 
 test "interface implementation emits implements without super guard" {
@@ -101,19 +100,18 @@ test "interface implementation emits implements without super guard" {
     expected.push("    private final long __bloodPtr;\n\n")
     expected.push("    public View_OnClickListener_CountTaps() {\n")
     expected.push("        super();\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.initInstance(\"CountTaps\", this, com.tns.BloodRuntime.takePendingPtr());\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"CountTaps\", this);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    public void onClick(android.view.View arg0) {\n")
     expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"onClick\", arg0);\n")
     expected.push("    }\n\n")
-    expected.push("    @Override\n")
-    expected.push("    protected void finalize() throws Throwable {\n")
-    expected.push("        com.tns.BloodRuntime.releaseInstance(this.__bloodPtr);\n")
-    expected.push("        super.finalize();\n")
+    expected.push("    public long __bloodHandle() {\n")
+    expected.push("        return this.__bloodPtr;\n")
     expected.push("    }\n")
     expected.push("}\n")
     assert actual == expected
+    assert !actual.contains("finalize")
 }
 
 test "view subclass handles multiple constructors, boxing, call super after, and arrays" {
@@ -153,11 +151,11 @@ test "view subclass handles multiple constructors, boxing, call super after, and
     expected.push("    private final long __bloodPtr;\n\n")
     expected.push("    public View_Dial(android.content.Context arg0) {\n")
     expected.push("        super(arg0);\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.initInstance(\"Dial\", this, com.tns.BloodRuntime.takePendingPtr());\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"Dial\", this);\n")
     expected.push("    }\n\n")
     expected.push("    public View_Dial(android.content.Context arg0, android.util.AttributeSet arg1) {\n")
     expected.push("        super(arg0, arg1);\n")
-    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.initInstance(\"Dial\", this, com.tns.BloodRuntime.takePendingPtr());\n")
+    expected.push("        this.__bloodPtr = com.tns.BloodRuntime.registerInstance(\"Dial\", this);\n")
     expected.push("    }\n\n")
     expected.push("    @Override\n")
     expected.push("    public boolean onTouchEvent(android.view.MotionEvent arg0) {\n")
@@ -186,13 +184,12 @@ test "view subclass handles multiple constructors, boxing, call super after, and
     expected.push("        }\n")
     expected.push("        com.tns.BloodRuntime.callVoid(this.__bloodPtr, \"addTags\", (Object) arg0, (Object) arg1);\n")
     expected.push("    }\n\n")
-    expected.push("    @Override\n")
-    expected.push("    protected void finalize() throws Throwable {\n")
-    expected.push("        com.tns.BloodRuntime.releaseInstance(this.__bloodPtr);\n")
-    expected.push("        super.finalize();\n")
+    expected.push("    public long __bloodHandle() {\n")
+    expected.push("        return this.__bloodPtr;\n")
     expected.push("    }\n")
     expected.push("}\n")
     assert actual == expected
+    assert !actual.contains("finalize")
 }
 
 test "manifest round-trips through json and invalid input fails" {
