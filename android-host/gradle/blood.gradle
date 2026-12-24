@@ -1,0 +1,344 @@
+import org.gradle.internal.os.OperatingSystem
+
+def isWindows = OperatingSystem.current().windows
+def bloodRoot = rootProject.file('..')
+def bloodPackage = (project.findProperty('bloodPackage') ?: providers.gradleProperty('bloodPackage').get()).toString()
+def bloodAppRelDir = (project.findProperty('bloodAppDir') ?: providers.gradleProperty('bloodAppDir').get()).toString()
+def bloodAppDir = new File(bloodRoot, bloodAppRelDir)
+def libName = bloodPackage.replace('-', '_')
+def exeSuffix = isWindows ? '.exe' : ''
+
+def findOnPath = { String binaryName ->
+    def pathEnv = System.getenv('PATH') ?: ''
+    for (String entry : pathEnv.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+        if (!entry) continue
+        def candidate = new File(entry, binaryName)
+        if (candidate.isFile()) return candidate
+    }
+    null
+}
+
+def resolveBloodExecutable = {
+    def configured = project.findProperty('bloodBin')?.toString() ?: System.getenv('BLOOD_BIN')
+    if (configured) return configured
+    def onPath = findOnPath("blood${exeSuffix}")
+    if (onPath != null) return onPath.absolutePath
+    def candidates = []
+    if (isWindows) {
+        def localAppData = System.getenv('LOCALAPPDATA')
+        if (localAppData) candidates.add(new File(localAppData, 'Programs/Blood/bin/blood.exe'))
+    } else {
+        def home = System.getProperty('user.home')
+        candidates.add(new File(home, '.blood/bin/blood'))
+        candidates.add(new File(home, '.local/blood/blood'))
+    }
+    def found = candidates.find { it.isFile() }
+    found != null ? found.absolutePath : "blood${exeSuffix}"
+}
+
+def parseVersion = { String name ->
+    name.split(/[^0-9]+/).findAll { !it.isEmpty() }.collect { it.toInteger() }
+}
+
+def compareVersions = { String a, String b ->
+    def va = parseVersion(a)
+    def vb = parseVersion(b)
+    def len = Math.max(va.size(), vb.size())
+    for (int i = 0; i < len; i++) {
+        int ai = i < va.size() ? va[i] : 0
+        int bi = i < vb.size() ? vb[i] : 0
+        if (ai != bi) return ai <=> bi
+    }
+    a <=> b
+}
+
+def discoverWindowsLibEnv = {
+    def existing = System.getenv('LIB')
+    if (existing) return existing
+    def dirs = []
+    def programRoots = [System.getenv('ProgramFiles(x86)'), System.getenv('ProgramFiles')].findAll { it }
+    def msvcLibs = []
+    for (String root : programRoots) {
+        def vsRoot = new File(root, 'Microsoft Visual Studio')
+        if (!vsRoot.isDirectory()) continue
+        vsRoot.eachDir { yearDir ->
+            yearDir.eachDir { editionDir ->
+                def msvcRoot = new File(editionDir, 'VC/Tools/MSVC')
+                if (!msvcRoot.isDirectory()) return
+                msvcRoot.eachDir { verDir ->
+                    def libX64 = new File(verDir, 'lib/x64')
+                    if (libX64.isDirectory()) msvcLibs.add([ver: verDir.name, dir: libX64])
+                }
+            }
+        }
+    }
+    if (!msvcLibs.isEmpty()) {
+        msvcLibs.sort { a, b -> compareVersions(b.ver, a.ver) }
+        dirs.add(msvcLibs[0].dir.absolutePath)
+    }
+    def sdkLibs = []
+    for (String root : programRoots) {
+        def kitsRoot = new File(root, 'Windows Kits/10/Lib')
+        if (!kitsRoot.isDirectory()) continue
+        kitsRoot.eachDir { verDir ->
+            def umX64 = new File(verDir, 'um/x64')
+            def ucrtX64 = new File(verDir, 'ucrt/x64')
+            if (umX64.isDirectory() && ucrtX64.isDirectory()) {
+                sdkLibs.add([ver: verDir.name, um: umX64, ucrt: ucrtX64])
+            }
+        }
+    }
+    if (!sdkLibs.isEmpty()) {
+        sdkLibs.sort { a, b -> compareVersions(b.ver, a.ver) }
+        dirs.add(sdkLibs[0].um.absolutePath)
+        dirs.add(sdkLibs[0].ucrt.absolutePath)
+    }
+    dirs.join(';')
+}
+
+def resolveNdkHostBin = { File ndkDir ->
+    def tag = isWindows ? 'windows-x86_64' : (OperatingSystem.current().macOsX ? 'darwin-x86_64' : 'linux-x86_64')
+    def bin = new File(ndkDir, "toolchains/llvm/prebuilt/${tag}/bin")
+    bin.isDirectory() ? bin : null
+}
+
+def configureHostToolchain = { spec, File ndkDir, File shimBin ->
+    def hostBin = resolveNdkHostBin(ndkDir)
+    def pathEntries = []
+    def envMap = System.getenv()
+    if (isWindows) {
+        def hasClang = (envMap['BLOOD_CC'] != null && !envMap['BLOOD_CC'].isEmpty()) || findOnPath('clang.exe') != null
+        def hasLldLink = findOnPath('lld-link.exe') != null
+        if (hostBin != null) {
+            if (!hasClang) {
+                def ndkClang = new File(hostBin, 'clang.exe')
+                if (ndkClang.isFile()) spec.environment('BLOOD_CC', ndkClang.absolutePath)
+            }
+            if (!hasLldLink) {
+                def ndkLld = new File(hostBin, 'ld.lld.exe')
+                if (ndkLld.isFile()) {
+                    shimBin.mkdirs()
+                    def shimLld = new File(shimBin, 'lld-link.exe')
+                    if (!shimLld.isFile() || shimLld.length() != ndkLld.length()) {
+                        java.nio.file.Files.copy(
+                                ndkLld.toPath(),
+                                shimLld.toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                    pathEntries.add(shimBin.absolutePath)
+                }
+            }
+            pathEntries.add(hostBin.absolutePath)
+        }
+        def libEnv = discoverWindowsLibEnv()
+        if (libEnv) spec.environment('LIB', libEnv)
+    } else if (hostBin != null) {
+        pathEntries.add(hostBin.absolutePath)
+    }
+    if (!pathEntries.isEmpty()) {
+        def currentPath = envMap['PATH'] ?: ''
+        spec.environment('PATH', (pathEntries + [currentPath]).join(File.pathSeparator))
+    }
+}
+
+def syncBloodPackageDir = { File srcDir, File dstDir, boolean includeGen ->
+    if (dstDir.exists()) {
+        dstDir.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+            def rel = dstDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+            if (rel.startsWith('.blood/')) return
+            if (!new File(srcDir, rel).isFile()) f.delete()
+        }
+    }
+    dstDir.mkdirs()
+    srcDir.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+        def rel = srcDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+        if (rel.startsWith('.blood/') || rel.startsWith('build/') || rel.startsWith('target/')) return
+        if (!includeGen && rel.startsWith('src/gen/')) return
+        def target = new File(dstDir, rel)
+        target.parentFile.mkdirs()
+        if (!target.isFile() || !java.util.Arrays.equals(f.bytes, target.bytes)) {
+            target.bytes = f.bytes
+        }
+    }
+}
+
+abstract class GenerateBloodRuntime extends DefaultTask {
+    @Input abstract Property<String> getLibraryName()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+    @TaskAction void generate() {
+        def name = libraryName.get()
+        def file = new File(outputDir.get().asFile, 'com/tns/BloodRuntime.java')
+        file.parentFile.mkdirs()
+        file.text = """\
+package com.tns;
+
+public final class BloodRuntime {
+    static {
+        System.loadLibrary("${name}");
+    }
+
+    private static final ThreadLocal<Long> PENDING_PTR = new ThreadLocal<>();
+
+    private BloodRuntime() {}
+
+    public static void setPendingPtr(long ptr) {
+        PENDING_PTR.set(ptr);
+    }
+
+    public static long takePendingPtr() {
+        Long value = PENDING_PTR.get();
+        if (value != null) {
+            PENDING_PTR.remove();
+            return value;
+        }
+        return 0L;
+    }
+
+    public static native long initInstance(String bloodType, Object javaThis, long pendingPtr);
+    public static native void callVoid(long ptr, String method, Object... args);
+    public static native Object callObject(long ptr, String method, Object... args);
+    public static native void releaseInstance(long ptr);
+}
+"""
+    }
+}
+
+def bloodExe = resolveBloodExecutable()
+def toolDir = new File(rootProject.layout.buildDirectory.asFile.get(), 'ns-tools')
+def toolBinDir = new File(toolDir, 'bin')
+def bloodGenExe = new File(toolDir, "ns-blood-gen${exeSuffix}")
+
+def buildNsBloodGen = tasks.register('buildNsBloodGen') {
+    group = 'nativescript-blood'
+    description = 'Compiles ns-blood-gen from the workspace.'
+    inputs.files(fileTree(bloodRoot) {
+        include 'workspace.blood'
+        include 'packages/ns-android-metadata/package.blood'
+        include 'packages/ns-android-metadata/src/**/*.blood'
+        include 'packages/ns-android-bindgen/package.blood'
+        include 'packages/ns-android-bindgen/src/**/*.blood'
+        include 'packages/ns-sbg-emit/package.blood'
+        include 'packages/ns-sbg-emit/src/**/*.blood'
+        include 'packages/ns-blood-gen/package.blood'
+        include 'packages/ns-blood-gen/src/**/*.blood'
+    })
+    outputs.file(bloodGenExe)
+    doLast {
+        toolDir.mkdirs()
+        project.exec { spec ->
+            spec.workingDir = bloodRoot
+            configureHostToolchain(spec, android.ndkDirectory, toolBinDir)
+            spec.commandLine bloodExe, 'build', 'ns.blood.gen.main', '--release', '-o', bloodGenExe.absolutePath
+        }
+    }
+}
+
+def outBloodDir = new File(bloodAppDir, 'src/gen')
+def outJavaDir = layout.buildDirectory.dir('generated/ns_sbg')
+def outKeepRules = layout.buildDirectory.file('generated/ns_sbg_rules/ns-keep-rules.pro')
+
+def generateNsBlood = tasks.register('generateNsBlood') {
+    group = 'nativescript-blood'
+    description = 'Generates Blood bindings, JNI dispatch glue, Java proxies, and R8 keep rules.'
+    dependsOn 'generateNsMetadata', buildNsBloodGen
+    inputs.file(bloodGenExe)
+    inputs.dir(layout.buildDirectory.dir('ns-metadata'))
+    inputs.files(fileTree(new File(bloodAppDir, 'src')) {
+        include '**/*.blood'
+        exclude 'gen/**'
+    })
+    outputs.dir(outBloodDir)
+    outputs.dir(outJavaDir)
+    outputs.file(outKeepRules)
+    doLast {
+        def metaDir = layout.buildDirectory.dir('ns-metadata').get().asFile
+        def javaDir = outJavaDir.get().asFile
+        def rulesFile = outKeepRules.get().asFile
+        outBloodDir.mkdirs()
+        javaDir.mkdirs()
+        rulesFile.parentFile.mkdirs()
+        project.exec { spec ->
+            spec.workingDir = bloodRoot
+            spec.commandLine bloodGenExe.absolutePath,
+                    '--metadata-dir', metaDir.absolutePath,
+                    '--src-dir', new File(bloodAppDir, 'src').absolutePath,
+                    '--out-blood-dir', outBloodDir.absolutePath,
+                    '--out-java-dir', javaDir.absolutePath,
+                    '--out-keep-rules', rulesFile.absolutePath
+        }
+    }
+}
+
+def stagingWsDir = layout.buildDirectory.dir('blood-workspace')
+def outputSo = layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/lib${libName}.so")
+
+def bloodBuildAndroid = tasks.register('bloodBuildAndroid') {
+    group = 'nativescript-blood'
+    description = "Compiles ${bloodPackage} for android-arm64 into src/main/jniLibs/arm64-v8a."
+    dependsOn generateNsBlood
+    inputs.files(fileTree(new File(bloodRoot, 'packages/ns-android-runtime')) {
+        include 'package.blood'
+        include 'src/**/*.blood'
+    })
+    inputs.files(fileTree(bloodAppDir) {
+        include 'package.blood'
+        include 'src/**/*.blood'
+    })
+    outputs.file(outputSo)
+    doLast {
+        def wsDir = stagingWsDir.get().asFile
+        wsDir.mkdirs()
+        new File(wsDir, 'workspace.blood').text = """\
+Workspace {
+    members: [
+        "packages/ns-android-runtime",
+        "${bloodAppRelDir.replace('\\', '/')}",
+    ]
+}
+"""
+        syncBloodPackageDir(
+                new File(bloodRoot, 'packages/ns-android-runtime'),
+                new File(wsDir, 'packages/ns-android-runtime'),
+                false
+        )
+        syncBloodPackageDir(
+                bloodAppDir,
+                new File(wsDir, bloodAppRelDir),
+                true
+        )
+        def soFile = outputSo.asFile
+        soFile.parentFile.mkdirs()
+        project.exec { spec ->
+            spec.workingDir = wsDir
+            spec.environment('ANDROID_NDK_HOME', android.ndkDirectory.absolutePath)
+            spec.environment('ANDROID_HOME', android.sdkDirectory.absolutePath)
+            configureHostToolchain(spec, android.ndkDirectory, toolBinDir)
+            spec.commandLine bloodExe, 'build', bloodPackage,
+                    '--target', 'android-arm64',
+                    '--emit', 'cdylib',
+                    '--release',
+                    '-o', soFile.absolutePath
+        }
+    }
+}
+
+def generateBloodRuntime = tasks.register('generateBloodRuntime', GenerateBloodRuntime) {
+    group = 'nativescript-blood'
+    description = "Writes com.tns.BloodRuntime, which loads lib${libName}.so."
+    libraryName = libName
+    outputDir = layout.buildDirectory.dir('generated/ns_runtime')
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.proguardFiles.add(generateNsBlood.flatMap { outKeepRules })
+    }
+}
+
+android.sourceSets.main.java.srcDir(generateBloodRuntime.flatMap { it.outputDir })
+android.sourceSets.main.java.srcDir(outJavaDir)
+tasks.withType(JavaCompile).configureEach { dependsOn generateNsBlood, generateBloodRuntime }
+tasks.matching { it.name ==~ /merge\w*JniLibFolders|lintVitalAnalyze\w*|generate\w*LintVital\w*/ }
+        .configureEach { dependsOn bloodBuildAndroid, generateNsBlood, generateBloodRuntime }

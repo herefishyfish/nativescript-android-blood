@@ -1,0 +1,26 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        mavenCentral()
+        // Fetches NativeScript's android-metadata-generator.jar from @nativescript/android.
+        ivy {
+            name = 'npm-nativescript'
+            url = 'https://registry.npmjs.org/@nativescript'
+            patternLayout { artifact '[module]/-/[module]-[revision].[ext]' }
+            metadataSources { artifact() }
+            content { includeGroup 'nativescript-npm' }
+        }
+    }
+}
+
+rootProject.name = 'android-host'
+include ':app'

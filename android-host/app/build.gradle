@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'dev.blooddroid.hello'
+    compileSdk = 35
+    ndkVersion = providers.gradleProperty('androidNdkVersion').get()
+
+    defaultConfig {
+        applicationId = 'dev.blooddroid.hello'
+        minSdk = 28
+        targetSdk = 35
+        versionCode = 1
+        versionName = '0.1.0'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            // Debug signing so the release APK installs locally; replace for publishing.
+            signingConfig = signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.material:material:1.12.0'
+}
+
+apply from: rootProject.file('gradle/ns-metadata.gradle')
+apply from: rootProject.file('gradle/blood.gradle')

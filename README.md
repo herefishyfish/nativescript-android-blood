@@ -1,0 +1,129 @@
+# nativescript-android-blood
+
+Build Android apps in Blood with no JavaScript engine, no Kotlin, and no C code.
+
+NativeScript publishes a metadata generator that describes every Android SDK class and Maven dependency class in three binary files. `ns-blood-gen` reads those files and scans your Blood source code to generate typed Blood bindings, JNI proxy dispatch code, Java proxy classes, and R8 keep rules.
+
+[`examples/hello-blood-activity/src/app.blood`](examples/hello-blood-activity/src/app.blood) is the sample app. It subclasses `android.app.Activity`, creates a `TextView` and a `MaterialButton`, counts taps in Blood state, and displays a Material `Snackbar`.
+
+## Prerequisites
+
+Install these tools before building:
+
+- Blood `0.0.22` (`blood` on `PATH`, or `BLOOD_BIN` pointing to the binary).
+- JDK 17 or 21, with `JAVA_HOME` set. Gradle 8.9 does not run on JDK 25.
+- Android SDK platform 35 and NDK `27.3.13750724` (or another NDK from r26 onward), with `ANDROID_HOME` set.
+- On Windows, Visual Studio Build Tools with the C++ desktop workload and Windows SDK libraries so Blood can link the host `ns-blood-gen.exe` tool. If `clang.exe` and `lld-link.exe` are not on `PATH`, `android-host/gradle/blood.gradle` falls back to the NDK copy of `clang.exe` and `ld.lld.exe` and discovers MSVC and Windows SDK `LIB` folders automatically.
+
+Pass `-PandroidNdkVersion=<version>` to Gradle to select a different installed NDK version. Pass `-PbloodBin=<path>` to override the Blood compiler path.
+
+## Build
+
+Run the Gradle tasks from `android-host`.
+
+On Linux or macOS:
+
+```sh
+cd android-host
+./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
+```
+
+On Windows PowerShell:
+
+```powershell
+cd android-host
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:assembleRelease
+```
+
+Gradle runs these steps in order:
+
+1. `extractNsMetadataGenerator` downloads `@nativescript/android` from npm and verifies `android-metadata-generator.jar` against the SHA-256 hash in `android-host/gradle.properties`.
+2. `generateNsMetadata` writes `treeNodeStream.dat`, `treeStringsStream.dat`, `treeValueStream.dat`, and `nsClassFacts.tsv` into `android-host/app/build/ns-metadata`.
+3. `buildNsBloodGen` compiles `ns.blood.gen.main` into `android-host/build/ns-tools/ns-blood-gen` (`ns-blood-gen.exe` on Windows).
+4. `generateNsBlood` scans `examples/hello-blood-activity/src` and writes `examples/hello-blood-activity/src/gen/bindings.blood`, `examples/hello-blood-activity/src/gen/dispatch.blood`, Java proxies under `android-host/app/build/generated/ns_sbg`, and R8 rules at `android-host/app/build/generated/ns_sbg_rules/ns-keep-rules.pro`.
+5. `generateBloodRuntime` writes `com/tns/BloodRuntime.java` to load `libhello_blood_activity.so`.
+6. `bloodBuildAndroid` stages `packages/ns-android-runtime` and `examples/hello-blood-activity` into `android-host/app/build/blood-workspace` and runs `blood build hello_blood_activity --target android-arm64 --emit cdylib --release` to write `android-host/app/src/main/jniLibs/arm64-v8a/libhello_blood_activity.so`.
+7. The Android Gradle plugin compiles Java, runs R8 on release builds, and packages the APK under `android-host/app/build/outputs/apk`.
+
+Release builds sign with the debug keystore so you can install them locally. Replace `signingConfig` in `android-host/app/build.gradle` before publishing.
+
+## Run checks and tests without Android
+
+Run these commands from the repository root:
+
+```sh
+blood check
+blood lint
+blood test
+```
+
+Those commands do not require Gradle or an Android SDK. They test against the metadata fixture in `packages/ns-android-metadata/tests/fixture`.
+
+`examples/hello-blood-activity` is not listed in the root `workspace.blood` because its `src/gen/*.blood` files are gitignored. Blood checks every member of a workspace, so keeping the example out of the root workspace keeps `blood check` and `blood test` passing on a clean checkout. To run the example's unit tests after `generateNsBlood` and `bloodBuildAndroid` run, execute `blood test -k format_tap_label` inside `android-host/app/build/blood-workspace`.
+
+## Repository layout
+
+| Path | Responsibility |
+| --- | --- |
+| `packages/ns-android-metadata` | Parses `treeNodeStream.dat`, `treeStringsStream.dat`, `treeValueStream.dat`, and `nsClassFacts.tsv`. |
+| `packages/ns-android-runtime` | Provides the `Jni` effect service, the `LiveJni` vtable layer, UTF-16 conversion, and reference wrappers. |
+| `packages/ns-sbg-emit` | Turns a proxy manifest into Java subclasses and interface implementations under `com.tns.gen`. |
+| `packages/ns-android-bindgen` | Scans Blood source files, resolves Java overrides, and emits bindings, dispatch code, proxy manifests, and R8 rules. |
+| `packages/ns-blood-gen` | CLI tool that loads metadata, runs `ns-android-bindgen`, and invokes `ns-sbg-emit`. |
+| `examples/hello-blood-activity` | Sample Android activity that uses `TextView`, `MaterialButton`, `LinearLayout`, and `Snackbar`. |
+| `android-host` | Gradle project with `gradle/ns-metadata.gradle` and `gradle/blood.gradle`. |
+
+## Write an app
+
+Reference Android and Maven classes by their full dotted Blood path:
+
+```blood
+let label = android.widget.TextView.new(ctx)?
+label.set_text("Hello from Blood")?
+```
+
+Blood reserves `view` and `self` as keywords. `ns-android-bindgen` appends an underscore to reserved Java package and member names, so `android.view` becomes `android.view_`.
+
+Use doc-comment directives to subclass a Java class or implement an interface:
+
+```blood
+/// @java_extend("android.view.View$OnClickListener")
+pub struct CountTaps {
+	pub label: ns.android.runtime.WeakRef,
+	pub taps: u32,
+}
+
+/// @java_override
+pub fn CountTaps.on_click(
+	mut counter: CountTaps,
+	button: android.view_.View,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+	counter.taps += 1u32
+}
+```
+
+Add `pub fn TypeName.default() -> TypeName` when Java instantiates the proxy directly, as Android does for an `Activity`. For objects created in Blood, call `value.into_java()?` to allocate a `std.hot` handle and construct the Java proxy.
+
+Void overrides call `super` before invoking Blood. Pass `super = "after"` or `super = "never"` in `/// @java_override(super = "never")` to change that order.
+
+Because Blood has no automatic superclass coercion, call generated helpers such as `this.as_context()` and `label.as_view()` when passing a subclass to a method that expects a base type.
+
+Hold back-references from listeners to views with `WeakRef` (`label.downgrade()?`). A strong reference cycle between a view and its listener prevents both from being freed.
+
+## Differences from nativescript-android-rust
+
+This repository ports the architecture of `nativescript-android-rust` to Blood with five design differences:
+
+- `packages/ns-android-runtime` models JNI calls through the Blood `Jni` effect service and implements the live vtable in the `LiveJni` layer over a sealed `extern service JniCall`. Unit tests swap in `MockJni` without a JVM.
+- Proxy instances live in `std.hot` keyed boxes (`std.hot.try_box_new_shared_with_key`, `try_box_lease`, `box_restore`, and `box_retire`) instead of Rust heap pointers.
+- `ns-blood-gen` scans Blood source files for doc-comment directives (`@java_extend` and `@java_override`) instead of using compiler proc-macros.
+- Gradle targets `arm64-v8a` with `minSdk = 28` and `compileSdk = 35`.
+- The codebase contains no C source files. The compiled `libhello_blood_activity.so` links only against `libc.so` and `libdl.so`.
+
+## Limitations
+
+- Blood code cannot invoke `super` directly or read the return value of an overridden `super` call.
+- Proxies release their `std.hot` handles from Java `finalize()`, so cleanup waits for garbage collection.
+- Generated bindings do not gate calls by Android API level. Calling a method absent on the running device fails at runtime.
