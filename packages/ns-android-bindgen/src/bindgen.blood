@@ -1615,6 +1615,7 @@ priv fn resolve_extended(
                 blood_namespace: ext.blood_namespace.clone(),
                 blood_type: ext.blood_type.clone(),
                 base_java: ext.base_java.clone(),
+                is_lambda: ext.is_lambda,
                 has_default: ext.has_default,
                 has_on_release: ext.has_on_release,
                 on_release_mut: ext.on_release_mut,
@@ -1774,7 +1775,82 @@ priv fn emit_direct_param(
     }
 }
 
+priv fn emit_lambda_param(
+    mut out: str,
+    idx: u64,
+    p: ParsedParam,
+    mut alloc: SlotAlloc,
+) {
+    let what_lit = blood_str_literal(p.name)
+    let simple = simple_blood_type(p.type_str)
+    if simple == "bool" {
+        let cslot = alloc.class_slot("java/lang/Boolean")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_bool(${cslot}u64, ${mslot}u64, \"java/lang/Boolean\", req_$idx, \"booleanValue\", \"()Z\", [])?\n")
+    } else if simple == "i32" {
+        let cslot = alloc.class_slot("java/lang/Number")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_i32(${cslot}u64, ${mslot}u64, \"java/lang/Number\", req_$idx, \"intValue\", \"()I\", [])?\n")
+    } else if simple == "i64" {
+        let cslot = alloc.class_slot("java/lang/Number")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_i64(${cslot}u64, ${mslot}u64, \"java/lang/Number\", req_$idx, \"longValue\", \"()J\", [])?\n")
+    } else if simple == "f32" {
+        let cslot = alloc.class_slot("java/lang/Number")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_f32(${cslot}u64, ${mslot}u64, \"java/lang/Number\", req_$idx, \"floatValue\", \"()F\", [])?\n")
+    } else if simple == "f64" {
+        let cslot = alloc.class_slot("java/lang/Number")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_f64(${cslot}u64, ${mslot}u64, \"java/lang/Number\", req_$idx, \"doubleValue\", \"()D\", [])?\n")
+    } else if simple == "i16" {
+        let cslot = alloc.class_slot("java/lang/Number")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_i16(${cslot}u64, ${mslot}u64, \"java/lang/Number\", req_$idx, \"shortValue\", \"()S\", [])?\n")
+    } else if simple == "i8" {
+        let cslot = alloc.class_slot("java/lang/Number")
+        let mslot = alloc.member_slot()
+        out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+        out.push("                        let a_$idx = ns.android.runtime.Jni.call_i8(${cslot}u64, ${mslot}u64, \"java/lang/Number\", req_$idx, \"byteValue\", \"()B\", [])?\n")
+    } else if simple == "str" {
+        if p.is_option {
+            out.push("                        let a_$idx: Option<str> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.Jni.read_string(p_$idx)?) }\n")
+        } else {
+            out.push("                        let req_$idx = ns.android.runtime.require_ref(p_$idx, $what_lit)?\n")
+            out.push("                        let a_$idx = ns.android.runtime.Jni.read_string(req_$idx)?\n")
+        }
+    } else if simple == "JavaObject" {
+        if p.is_option {
+            out.push("                        let a_$idx: Option<ns.android.runtime.JavaObject> = if p_$idx == 0u64 { .None } else { .Some(ns.android.runtime.JavaObject.from_raw(p_$idx)) }\n")
+        } else {
+            out.push("                        let a_$idx = ns.android.runtime.JavaObject.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
+        }
+    } else {
+        let bp = p.type_str
+        if p.is_option {
+            out.push("                        let a_$idx: Option<$bp> = if p_$idx == 0u64 { .None } else { .Some($bp.from_raw(p_$idx)) }\n")
+        } else {
+            out.push("                        let a_$idx = $bp.from_raw(ns.android.runtime.require_ref(p_$idx, $what_lit)?)\n")
+        }
+    }
+}
+
 priv fn override_call_ret_type(rov: ResolvedOverride) -> str {
+    if rov.spec.is_lambda {
+        if rov.spec.ret_type.is_empty() {
+            return "()"
+        }
+        if rov.spec.ret_is_option {
+            return "Option<${rov.spec.ret_type}>"
+        }
+        return rov.spec.ret_type.clone()
+    }
     match rov.ret_java {
         .None => "()",
         .Some(rty) => {
@@ -1788,7 +1864,27 @@ priv fn override_call_ret_type(rov: ResolvedOverride) -> str {
     }
 }
 
-priv fn emit_ret_to_jni(mut out: str, rov: ResolvedOverride, indent: str) {
+priv fn emit_ret_to_jni(mut out: str, rov: ResolvedOverride, indent: str, mut alloc: SlotAlloc) {
+    if rov.spec.is_lambda {
+        if rov.spec.ret_type.is_empty() {
+            let ucslot = alloc.class_slot("kotlin/Unit")
+            let ufslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.get_static_field_obj(${ucslot}u64, ${ufslot}u64, \"kotlin/Unit\", \"INSTANCE\", \"Lkotlin/Unit;\")?\n")
+            return
+        }
+        if simple_blood_type(rov.spec.ret_type) == "str" {
+            if rov.spec.ret_is_option {
+                out.push("${indent}match ret_val { .Some(s) => ns.android.runtime.Jni.new_string(s)?, .None => 0u64 }\n")
+            } else {
+                out.push("${indent}ns.android.runtime.Jni.new_string(ret_val)?\n")
+            }
+        } else if rov.spec.ret_is_option {
+            out.push("${indent}match ret_val { .Some(o) => o.raw, .None => 0u64 }\n")
+        } else {
+            out.push("${indent}ret_val.raw\n")
+        }
+        return
+    }
     match rov.ret_java {
         .None => (),
         .Some(rty) => match rty {
@@ -1837,6 +1933,8 @@ priv fn emit_direct_callback(
     let enter_fn = jni_enter_fn(rov.ret_java)
     let inner_ret = jni_enter_inner_ret(rov.ret_java)
     let call_ret_ty = override_call_ret_type(rov)
+    let blood_param_count = if rov.spec.is_lambda { rov.spec.params.len() } else { rov.params_java.len() }
+    let call_returns_void = rov.ret_java.is_none() || (rov.spec.is_lambda && rov.spec.ret_type.is_empty())
 
     out.push("@export(\"$export_sym\")\n")
     out.push("pub fn ns_cb_${rc.type_id}_${rov.method.native_name}(${std.text.join(params, ", ")})$ret_clause {\n")
@@ -1855,8 +1953,12 @@ priv fn emit_direct_callback(
     out.push("                            .None => fail ns.android.runtime.JavaError.Message { message: \"invalid proxy handle\" }\n")
     out.push("                        }\n")
     out.push("                        defer std.sync.Shared.release_mutex(move slot)\n")
-    for i in 0..rov.params_java.len() {
-        emit_direct_param(mut out, i, rov.params_java[i], rov.spec.params[i], mut alloc)
+    for i in 0..blood_param_count {
+        if rov.spec.is_lambda {
+            emit_lambda_param(mut out, i, rov.spec.params[i], mut alloc)
+        } else {
+            emit_direct_param(mut out, i, rov.params_java[i], rov.spec.params[i], mut alloc)
+        }
     }
     out.push("                        let instance = match move ns_checkout_slot(slot) {\n")
     out.push("                            .Some(inst) => inst\n")
@@ -1891,7 +1993,7 @@ priv fn emit_direct_callback(
         out.push("                                }\n")
         call_args.push("this_obj")
     }
-    for i in 0..rov.params_java.len() {
+    for i in 0..blood_param_count {
         call_args.push("a_$i")
     }
     let ty_path = qual_ext_type(app_ns, rc.spec)
@@ -1905,28 +2007,30 @@ priv fn emit_direct_callback(
         out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
         out.push("                                    ns_cleanup_instance(move dead)\n")
         out.push("                                }\n")
-        match rov.ret_java {
-            .None => out.push("                                match res { .Ok(_) => (), .Err(e) => fail e }\n"),
-            .Some(_) => {
-                out.push("                                let ret_val = match res { .Ok(val) => val, .Err(e) => fail e }\n")
-                emit_ret_to_jni(mut out, rov, "                                ")
+        if call_returns_void {
+            out.push("                                match res { .Ok(_) => (), .Err(e) => fail e }\n")
+            if rov.ret_java.is_some() {
+                emit_ret_to_jni(mut out, rov, "                                ", mut alloc)
             }
+        } else {
+            out.push("                                let ret_val = match res { .Ok(val) => val, .Err(e) => fail e }\n")
+            emit_ret_to_jni(mut out, rov, "                                ", mut alloc)
         }
     } else {
-        match rov.ret_java {
-            .None => {
-                out.push("                                $call\n")
-                out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
-                out.push("                                    ns_cleanup_instance(move dead)\n")
-                out.push("                                }\n")
+        if call_returns_void {
+            out.push("                                $call\n")
+            out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
+            out.push("                                    ns_cleanup_instance(move dead)\n")
+            out.push("                                }\n")
+            if rov.ret_java.is_some() {
+                emit_ret_to_jni(mut out, rov, "                                ", mut alloc)
             }
-            .Some(_) => {
-                out.push("                                let ret_val = $call\n")
-                out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
-                out.push("                                    ns_cleanup_instance(move dead)\n")
-                out.push("                                }\n")
-                emit_ret_to_jni(mut out, rov, "                                ")
-            }
+        } else {
+            out.push("                                let ret_val = $call\n")
+            out.push("                                if ns_checkin_slot(slot, NsProxyInstance.${rc.spec.blood_type} { value: move v, this_weak: w }) is .Some(dead) {\n")
+            out.push("                                    ns_cleanup_instance(move dead)\n")
+            out.push("                                }\n")
+            emit_ret_to_jni(mut out, rov, "                                ", mut alloc)
         }
     }
     out.push("                            }\n")

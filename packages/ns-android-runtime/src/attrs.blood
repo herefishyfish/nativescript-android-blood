@@ -5,3 +5,9 @@ pub trait extend {}
 
 /// Declares the companion methods on a `@java.extend` struct that override Java methods.
 pub trait override {}
+
+/// Marks a Blood struct with a `.call(...)` companion method as a Kotlin JVM lambda
+/// (`kotlin.jvm.functions.FunctionN`). Bindgen infers `N` (including Compose's hidden
+/// `$changed` int when the last parameter is `Composer`), unboxes arguments, and
+/// returns `kotlin.Unit.INSTANCE` for void `.call` methods.
+pub trait lambda {}

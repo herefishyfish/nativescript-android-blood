@@ -468,3 +468,55 @@ test "pascal_from_snake and kotlin alias emission" {
     }
 }
 
+test "java.lambda infers Function0 through Function4 and Compose changed param" {
+    let scan = SourceScan.new()
+    let src = "namespace demo\n"
+    src.push("@java.lambda\npub struct OnClick {}\n")
+    src.push("pub fn OnClick.call(me: OnClick) {}\n")
+    src.push("@java.lambda\npub struct OnSlide {}\n")
+    src.push("pub fn OnSlide.call(me: OnSlide, value: f32) {}\n")
+    src.push("@java.lambda\npub struct RootBody {}\n")
+    src.push("pub fn RootBody.call(me: RootBody, composer: androidx.compose.runtime.Composer) {}\n")
+    src.push("@java.lambda\npub struct ColBody {}\n")
+    src.push("pub fn ColBody.call(me: ColBody, scope: androidx.compose.foundation.layout.ColumnScope, composer: androidx.compose.runtime.Composer) {}\n")
+    src.push("@java.lambda\npub struct LazyRow {}\n")
+    src.push("pub fn LazyRow.call(me: LazyRow, scope: androidx.compose.foundation.lazy.LazyItemScope, idx: i32, composer: androidx.compose.runtime.Composer) {}\n")
+    src.push("@java.lambda\npub struct NullKey {}\n")
+    src.push("pub fn NullKey.call(me: NullKey, idx: i32) -> Option<ns.android.runtime.JavaObject> { .None }\n")
+    scan.add_source(src)?
+    scan.finalize()?
+
+    assert scan.extended.len() == 6
+    assert scan.extended[0].base_java == "kotlin.jvm.functions.Function0"
+    assert !scan.extended[0].overrides[0].lambda_composable
+    assert scan.extended[0].overrides[0].explicit_java_sig == .Some("invoke()Ljava/lang/Object;")
+
+    assert scan.extended[1].base_java == "kotlin.jvm.functions.Function1"
+    assert !scan.extended[1].overrides[0].lambda_composable
+    assert scan.extended[1].overrides[0].explicit_java_sig == .Some("invoke(Ljava/lang/Object;)Ljava/lang/Object;")
+
+    assert scan.extended[2].base_java == "kotlin.jvm.functions.Function2"
+    assert scan.extended[2].overrides[0].lambda_composable
+    assert scan.extended[2].overrides[0].explicit_java_sig == .Some("invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+
+    assert scan.extended[3].base_java == "kotlin.jvm.functions.Function3"
+    assert scan.extended[3].overrides[0].lambda_composable
+    assert scan.extended[3].overrides[0].explicit_java_sig == .Some("invoke(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+
+    assert scan.extended[4].base_java == "kotlin.jvm.functions.Function4"
+    assert scan.extended[4].overrides[0].lambda_composable
+    assert scan.extended[4].overrides[0].explicit_java_sig == .Some("invoke(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+
+    assert scan.extended[5].base_java == "kotlin.jvm.functions.Function1"
+    assert !scan.extended[5].overrides[0].lambda_composable
+    assert scan.extended[5].overrides[0].ret_is_option
+    assert scan.extended[5].overrides[0].ret_type == "ns.android.runtime.JavaObject"
+
+    // Missing `.call(...)` must fail clearly.
+    let bad = SourceScan.new()
+    bad.add_source("namespace demo\n@java.lambda\npub struct MissingCall {}\n")?
+    let missing_err = try { bad.finalize()?; false } catch { BindgenError.InvalidDirective { .. } => true, _ => ? }
+    assert missing_err
+}
+
+

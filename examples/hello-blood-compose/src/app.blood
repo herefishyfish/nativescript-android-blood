@@ -11,7 +11,6 @@ const TWO_PI_F32: f32 = 6.2831853f32
 /// Taylor polynomial (zero FFI, compiles straight to ARM64 FP instructions).
 pub fn sin_f32(angle: f32) -> f32 {
     let x = angle
-    // Range reduce to [-PI, PI]
     let k = (x / TWO_PI_F32).to_i32()
     x = x - (k.to_f32() * TWO_PI_F32)
     if x > PI_F32 {
@@ -19,7 +18,6 @@ pub fn sin_f32(angle: f32) -> f32 {
     } else if x < -PI_F32 {
         x = x + TWO_PI_F32
     }
-    // Fold into [-PI/2, PI/2] for high accuracy across the full period
     let half_pi = 1.5707963f32
     if x > half_pi {
         x = PI_F32 - x
@@ -131,46 +129,39 @@ pub fn MainActivity.on_create(
 
 // ---------------------------------------------------------------------------
 // Root Material 3 Theme -> Surface -> App Shell
+// (All lambdas use `@java.lambda` — FunctionN arity, Compose $changed,
+//  argument unboxing, and kotlin.Unit return are inferred automatically!)
 // ---------------------------------------------------------------------------
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct RootContent {
     pub handles: AppHandles,
 }
 
-pub fn RootContent.invoke(
-    mut me: RootContent,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
-    let body = AppSurface { handles: me.handles }.into_java()?
+pub fn RootContent.call(
+    me: RootContent,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.MaterialThemeKt.material_theme(
-        body,
+        AppSurface { handles: me.handles }.into_java()?,
         androidx.compose.material3.MaterialThemeKt_MaterialThemeOpts.default(),
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct AppSurface {
     pub handles: AppHandles,
 }
 
-pub fn AppSurface.invoke(
-    mut me: AppSurface,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn AppSurface.call(
+    me: AppSurface,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
-    let shell = AppShell { handles: me.handles }.into_java()?
     androidx.compose.material3.SurfaceKt.surface(
-        shell,
+        AppShell { handles: me.handles }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(fill),
             color: .Some(compose_rgb(248u64, 250u64, 252u64)),
@@ -178,55 +169,45 @@ pub fn AppSurface.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct AppShell {
     pub handles: AppHandles,
 }
 
-pub fn AppShell.invoke(
-    mut me: AppShell,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn AppShell.call(
+    me: AppShell,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
-    let col = AppShellColumn { handles: me.handles }.into_java()?
     androidx.compose.foundation.layout.ColumnKt.column(
-        col,
+        AppShellColumn { handles: me.handles }.into_java()?,
         androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
             modifier: .Some(fill),
             ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct AppShellColumn {
     pub handles: AppHandles,
 }
 
-pub fn AppShellColumn.invoke(
-    mut me: AppShellColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn AppShellColumn.call(
+    me: AppShellColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
 
     // Branded dark indigo header banner (with top inset room for status bar)
-    let header_body = HeaderBanner {}.into_java()?
     androidx.compose.material3.SurfaceKt.surface(
-        header_body,
+        HeaderBanner {}.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(fill_w),
             color: .Some(compose_rgb(30u64, 27u64, 75u64)),
@@ -239,13 +220,9 @@ pub fn AppShellColumn.invoke(
     // Material 3 PrimaryTabRow switcher
     let tab_state = androidx.compose.runtime.MutableIntState.from_raw(me.handles.tab_raw)
     let active_tab = tab_state.get_int_value()?
-    let tabs_fn = TabsRowContent {
-        tab_raw: me.handles.tab_raw,
-        active_tab,
-    }.into_java()?
     androidx.compose.material3.TabRowKt.primary_tab_row(
         active_tab,
-        tabs_fn,
+        TabsRowContent { tab_raw: me.handles.tab_raw, active_tab }.into_java()?,
         androidx.compose.material3.TabRowKt_PrimaryTabRowOpts {
             container_color: .Some(compose_rgb(255u64, 255u64, 255u64)),
             content_color: .Some(compose_rgb(76u64, 29u64, 149u64)),
@@ -258,13 +235,12 @@ pub fn AppShellColumn.invoke(
     composer.start_replace_group(0x54414230i32)?
     if active_tab == 0i32 {
         composer.start_replace_group(0x50485953i32)?
-        let phys_col = PhysicsTabColumn { handles: me.handles }.into_java()?
         let phys_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float(
             androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?,
             16.0f32,
         )?
         androidx.compose.foundation.layout.ColumnKt.column(
-            phys_col,
+            PhysicsTabColumn { handles: me.handles }.into_java()?,
             androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
                 modifier: .Some(phys_mod),
                 ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
@@ -274,10 +250,9 @@ pub fn AppShellColumn.invoke(
         composer.end_replace_group()?
     } else {
         composer.start_replace_group(0x4C415A59i32)?
-        let lazy_col = LazyTabColumn { handles: me.handles }.into_java()?
         let lazy_mod = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
         androidx.compose.foundation.layout.ColumnKt.column(
-            lazy_col,
+            LazyTabColumn { handles: me.handles }.into_java()?,
             androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
                 modifier: .Some(lazy_mod),
                 ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
@@ -287,25 +262,20 @@ pub fn AppShellColumn.invoke(
         composer.end_replace_group()?
     }
     composer.end_replace_group()?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
 // ---------------------------------------------------------------------------
 // Header Banner & Tabs
 // ---------------------------------------------------------------------------
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct HeaderBanner {}
 
-pub fn HeaderBanner.invoke(
-    mut me: HeaderBanner,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+pub fn HeaderBanner.call(
+    me: HeaderBanner,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = me
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
         base_mod,
@@ -314,39 +284,31 @@ pub fn HeaderBanner.invoke(
         20.0f32,
         14.0f32,
     )?
-    let inner = HeaderBannerColumn {}.into_java()?
     androidx.compose.foundation.layout.ColumnKt.column(
-        inner,
+        HeaderBannerColumn {}.into_java()?,
         androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
             modifier: .Some(padded),
             ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct HeaderBannerColumn {}
 
-pub fn HeaderBannerColumn.invoke(
-    mut me: HeaderBannerColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+pub fn HeaderBannerColumn.call(
+    me: HeaderBannerColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = me
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
     let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    let title_style = typo.get_title_large()?
-    let body_small = typo.get_body_small()?
-
     androidx.compose.material3.TextKt.text(
         "Blood x Jetpack Compose",
         androidx.compose.material3.TextKt_TextOpts {
             color: .Some(compose_rgb(255u64, 255u64, 255u64)),
-            style: .Some(title_style),
+            style: .Some(typo.get_title_large()?),
             ..androidx.compose.material3.TextKt_TextOpts.default()
         },
         composer,
@@ -355,120 +317,99 @@ pub fn HeaderBannerColumn.invoke(
         "0 Kotlin shims  |  90Hz Draw Phase  |  SubcomposeLayout",
         androidx.compose.material3.TextKt_TextOpts {
             color: .Some(compose_rgb(199u64, 210u64, 254u64)),
-            style: .Some(body_small),
+            style: .Some(typo.get_body_small()?),
             ..androidx.compose.material3.TextKt_TextOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct TabsRowContent {
     pub tab_raw: u64,
     pub active_tab: i32,
 }
 
-pub fn TabsRowContent.invoke(
-    mut me: TabsRowContent,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
-    let click0 = SetTabClick { tab_raw: me.tab_raw, target: 0i32 }.into_java()?
-    let label0 = StaticText2 { label: "Physics & 90Hz" }.into_java()?
+pub fn TabsRowContent.call(
+    me: TabsRowContent,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.TabKt.tab_boolean_function0(
         me.active_tab == 0i32,
-        click0,
+        SetTabClick { tab_raw: me.tab_raw, target: 0i32 }.into_java()?,
         androidx.compose.material3.TabKt_TabBooleanFunction0Opts {
-            text: .Some(label0),
+            text: .Some(StaticText { label: "Physics & 90Hz" }.into_java()?),
             ..androidx.compose.material3.TabKt_TabBooleanFunction0Opts.default()
         },
         composer,
     )?
-
-    let click1 = SetTabClick { tab_raw: me.tab_raw, target: 1i32 }.into_java()?
-    let label1 = StaticText2 { label: "10,000 Items" }.into_java()?
     androidx.compose.material3.TabKt.tab_boolean_function0(
         me.active_tab == 1i32,
-        click1,
+        SetTabClick { tab_raw: me.tab_raw, target: 1i32 }.into_java()?,
         androidx.compose.material3.TabKt_TabBooleanFunction0Opts {
-            text: .Some(label1),
+            text: .Some(StaticText { label: "10,000 Items" }.into_java()?),
             ..androidx.compose.material3.TabKt_TabBooleanFunction0Opts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function0")
-@java.override(invoke)
+@java.lambda
 pub struct SetTabClick {
     pub tab_raw: u64,
     pub target: i32,
 }
 
-pub fn SetTabClick.invoke(
-    mut me: SetTabClick,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let state = androidx.compose.runtime.MutableIntState.from_raw(me.tab_raw)
-    state.set_int_value(me.target)?
-    kotlin.Unit.INSTANCE()?.as_object()
+pub fn SetTabClick.call(
+    me: SetTabClick,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.runtime.MutableIntState.from_raw(me.tab_raw).set_int_value(me.target)?
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
-pub struct StaticText2 {
+@java.lambda
+pub struct StaticText {
     pub label: str,
 }
 
-pub fn StaticText2.invoke(
-    mut me: StaticText2,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn StaticText.call(
+    me: StaticText,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.TextKt.text(
         me.label,
         androidx.compose.material3.TextKt_TextOpts.default(),
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
 // ---------------------------------------------------------------------------
 // TAB 0: 90Hz GPU Canvas + Slider/Switch Controls + Multi-Spring Morph Card
 // ---------------------------------------------------------------------------
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct PhysicsTabColumn {
     pub handles: AppHandles,
 }
 
-pub fn PhysicsTabColumn.invoke(
-    mut me: PhysicsTabColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn PhysicsTabColumn.call(
+    me: PhysicsTabColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
 
     // 1. Live 90Hz GPU Canvas (isolated inside Surface so slider/card recompositions
     //    never recreate the InfiniteTransition or WaveDraw lambda!)
-    let canvas_slot = WaveCanvasSurfaceBody {
-        slider_raw: me.handles.slider_raw,
-        orbit_raw: me.handles.orbit_raw,
-    }.into_java()?
     let canvas_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(20.0f32)?
     let canvas_mod = androidx.compose.foundation.layout.SizeKt.height(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         196.0f32,
     )?
     androidx.compose.material3.SurfaceKt.surface(
-        canvas_slot,
+        WaveCanvasSurfaceBody {
+            slider_raw: me.handles.slider_raw,
+            orbit_raw: me.handles.orbit_raw,
+        }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(canvas_mod),
             shape: .Some(canvas_shape.as_shape()),
@@ -485,13 +426,12 @@ pub fn PhysicsTabColumn.invoke(
     )?
 
     // 2. Controls Card (Material 3 Slider + Switch in isolated recomposition scope)
-    let controls_body = ControlsCardBody {
-        slider_raw: me.handles.slider_raw,
-        orbit_raw: me.handles.orbit_raw,
-    }.into_java()?
     let card_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(16.0f32)?
     androidx.compose.material3.SurfaceKt.surface(
-        controls_body,
+        ControlsCardBody {
+            slider_raw: me.handles.slider_raw,
+            orbit_raw: me.handles.orbit_raw,
+        }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             shape: .Some(card_shape.as_shape()),
@@ -507,12 +447,9 @@ pub fn PhysicsTabColumn.invoke(
         composer,
     )?
 
-    // 3. Interruptible 3-Spring Morph Card (Color + Dp + Float + AnimatedVisibility)
-    let morph_host = MorphCardHost {
-        expanded_raw: me.handles.expanded_raw,
-    }.into_java()?
+    // 3. Interruptible 5-Spring Morph Card (Color + Dp + Float + AnimatedVisibility)
     androidx.compose.material3.SurfaceKt.surface(
-        morph_host,
+        MorphCardHost { expanded_raw: me.handles.expanded_raw }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             color: .Some(compose_rgba(0u64, 0u64, 0u64, 0u64)),
@@ -520,30 +457,25 @@ pub fn PhysicsTabColumn.invoke(
         },
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
 // --- 90Hz GPU Draw-Phase Canvas ---
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct WaveCanvasSurfaceBody {
     pub slider_raw: u64,
     pub orbit_raw: u64,
 }
 
-pub fn WaveCanvasSurfaceBody.invoke(
-    mut me: WaveCanvasSurfaceBody,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn WaveCanvasSurfaceBody.call(
+    me: WaveCanvasSurfaceBody,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
 
     // InfiniteTransition ticks at 90Hz on Choreographer; we NEVER read phase.get_value()
-    // during composition — only inside WaveDraw.invoke during Compose's GPU Draw Phase!
+    // during composition — only inside WaveDraw.call during Compose's GPU Draw Phase!
     let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
         androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
         composer,
@@ -566,33 +498,33 @@ pub fn WaveCanvasSurfaceBody.invoke(
     )?
     let phase_global = ns.android.runtime.Jni.new_global_ref(phase_state.as_raw())?
 
-    let on_draw = WaveDraw {
-        phase_raw: phase_global.raw,
-        slider_raw: me.slider_raw,
-        orbit_raw: me.orbit_raw,
-    }.into_java()?
-    androidx.compose.foundation.CanvasKt.canvas(fill, on_draw, composer)?
-    kotlin.Unit.INSTANCE()?.as_object()
+    androidx.compose.foundation.CanvasKt.canvas(
+        fill,
+        WaveDraw {
+            phase_raw: phase_global.raw,
+            slider_raw: me.slider_raw,
+            orbit_raw: me.orbit_raw,
+        }.into_java()?,
+        composer,
+    )?
 }
 
-@java.extend("kotlin.jvm.functions.Function1")
-@java.override(invoke)
+@java.lambda
 pub struct WaveDraw {
     pub phase_raw: u64,
     pub slider_raw: u64,
     pub orbit_raw: u64,
 }
 
-pub fn WaveDraw.invoke(
-    mut me: WaveDraw,
-    scope_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let ds = androidx.compose.ui.graphics.drawscope.DrawScope.from_raw(scope_obj.raw)
+pub fn WaveDraw.call(
+    me: WaveDraw,
+    ds: androidx.compose.ui.graphics.drawscope.DrawScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let sz = ds.get_size()?
     let w = androidx.compose.ui.geometry.Size.get_width(sz)?
     let h = androidx.compose.ui.geometry.Size.get_height(sz)?
     if w <= 1.0f32 || h <= 1.0f32 {
-        return kotlin.Unit.INSTANCE()?.as_object()
+        return
     }
 
     // Snapshot reads inside DrawScope subscribe ONLY the GPU Draw Phase (0 recompositions!)
@@ -611,7 +543,7 @@ pub fn WaveDraw.invoke(
     let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
     let round_cap = androidx.compose.ui.graphics.StrokeCap.Companion()?.get_round()?
 
-    // Subtle horizontal grid lines
+    // Subtle horizontal grid line
     let grid_col = compose_rgba(148u64, 163u64, 184u64, 38u64)
     let g_left = androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, mid_y)?
     let g_right = androidx.compose.ui.geometry.OffsetKt.offset(w, mid_y)?
@@ -679,7 +611,6 @@ pub fn WaveDraw.invoke(
             let oy = mid_y + sin_f32(phase * harmonics * 0.5f32 + off * 2.0f32) * ry
             let pt = androidx.compose.ui.geometry.OffsetKt.offset(ox, oy)?
             let col = if (n % 2i32) == 0i32 { cyan } else { pink }
-            // Outer glow + crisp core
             ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
                 col, 14.0f32, pt, 0.25f32, fill_style, no_cf, src_over,
             )?
@@ -689,74 +620,62 @@ pub fn WaveDraw.invoke(
             n = n + 1i32
         }
     }
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
 // --- Material 3 Slider & Switch Controls ---
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct ControlsCardBody {
     pub slider_raw: u64,
     pub orbit_raw: u64,
 }
 
-pub fn ControlsCardBody.invoke(
-    mut me: ControlsCardBody,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn ControlsCardBody.call(
+    me: ControlsCardBody,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
         base_mod,
         16.0f32,
         12.0f32,
     )?
-    let inner = ControlsCardColumn {
-        slider_raw: me.slider_raw,
-        orbit_raw: me.orbit_raw,
-    }.into_java()?
     androidx.compose.foundation.layout.ColumnKt.column(
-        inner,
+        ControlsCardColumn {
+            slider_raw: me.slider_raw,
+            orbit_raw: me.orbit_raw,
+        }.into_java()?,
         androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
             modifier: .Some(padded),
             ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct ControlsCardColumn {
     pub slider_raw: u64,
     pub orbit_raw: u64,
 }
 
-pub fn ControlsCardColumn.invoke(
-    mut me: ControlsCardColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn ControlsCardColumn.call(
+    me: ControlsCardColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-
     let slider_val = androidx.compose.runtime.MutableFloatState.from_raw(me.slider_raw).get_float_value()?
     let orbit_on = androidx.compose.runtime.MutableIntState.from_raw(me.orbit_raw).get_int_value()? != 0i32
 
-    let row_body = ControlsTopRow {
-        slider_val,
-        orbit_raw: me.orbit_raw,
-        orbit_on,
-    }.into_java()?
     let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
     let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
     androidx.compose.foundation.layout.RowKt.row(
-        row_body,
+        ControlsTopRow {
+            slider_val,
+            orbit_raw: me.orbit_raw,
+            orbit_on,
+        }.into_java()?,
         androidx.compose.foundation.layout.RowKt_RowOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             horizontal_arrangement: .Some(space_between),
@@ -766,114 +685,93 @@ pub fn ControlsCardColumn.invoke(
         composer,
     )?
 
-    let on_slide = OnSliderChange { slider_raw: me.slider_raw }.into_java()?
     androidx.compose.material3.SliderKt.slider_float_function1(
         slider_val,
-        on_slide,
+        OnSliderChange { slider_raw: me.slider_raw }.into_java()?,
         androidx.compose.material3.SliderKt_SliderFloatFunction1Opts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             ..androidx.compose.material3.SliderKt_SliderFloatFunction1Opts.default()
         },
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct ControlsTopRow {
     pub slider_val: f32,
     pub orbit_raw: u64,
     pub orbit_on: bool,
 }
 
-pub fn ControlsTopRow.invoke(
-    mut me: ControlsTopRow,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn ControlsTopRow.call(
+    me: ControlsTopRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    let label_style = typo.get_title_small()?
-
     androidx.compose.material3.TextKt.text(
         format_harmonics(me.slider_val),
         androidx.compose.material3.TextKt_TextOpts {
             color: .Some(compose_rgb(30u64, 41u64, 59u64)),
-            style: .Some(label_style),
+            style: .Some(typo.get_title_small()?),
             ..androidx.compose.material3.TextKt_TextOpts.default()
         },
         composer,
     )?
-
-    let on_toggle = OnOrbitToggle { orbit_raw: me.orbit_raw }.into_java()?
     androidx.compose.material3.SwitchKt.switch(
         me.orbit_on,
-        on_toggle,
+        OnOrbitToggle { orbit_raw: me.orbit_raw }.into_java()?,
         androidx.compose.material3.SwitchKt_SwitchOpts.default(),
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function1")
-@java.override(invoke)
+@java.lambda
 pub struct OnSliderChange {
     pub slider_raw: u64,
 }
 
-pub fn OnSliderChange.invoke(
-    mut me: OnSliderChange,
-    val_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let v = java.lang.Number.from_raw(val_obj.raw).float_value()?
-    androidx.compose.runtime.MutableFloatState.from_raw(me.slider_raw).set_float_value(v)?
-    kotlin.Unit.INSTANCE()?.as_object()
+pub fn OnSliderChange.call(
+    me: OnSliderChange,
+    value: f32,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.runtime.MutableFloatState.from_raw(me.slider_raw).set_float_value(value)?
 }
 
-@java.extend("kotlin.jvm.functions.Function1")
-@java.override(invoke)
+@java.lambda
 pub struct OnOrbitToggle {
     pub orbit_raw: u64,
 }
 
-pub fn OnOrbitToggle.invoke(
-    mut me: OnOrbitToggle,
-    checked_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let on = java.lang.Boolean.from_raw(checked_obj.raw).boolean_value()?
-    let v = if on { 1i32 } else { 0i32 }
+pub fn OnOrbitToggle.call(
+    me: OnOrbitToggle,
+    checked: bool,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let v = if checked { 1i32 } else { 0i32 }
     androidx.compose.runtime.MutableIntState.from_raw(me.orbit_raw).set_int_value(v)?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-// --- Interruptible 3-Spring Morph Card (Color + Dp + Float + AnimatedVisibility) ---
+// --- Interruptible 5-Spring Morph Card (Color + Dp + Float + AnimatedVisibility) ---
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct MorphCardHost {
     pub expanded_raw: u64,
 }
 
-pub fn MorphCardHost.invoke(
-    mut me: MorphCardHost,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn MorphCardHost.call(
+    me: MorphCardHost,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let is_expanded = androidx.compose.runtime.MutableIntState.from_raw(me.expanded_raw).get_int_value()? != 0i32
 
-    // Bouncy spring specs — tapping mid-flight smoothly redirects spring velocity!
     let no_thresh = ns.android.runtime.JavaObject { raw: 0u64 }
     let bouncy_spec = androidx.compose.animation.core.AnimationSpecKt.spring(0.55f32, 260.0f32, no_thresh)?
     let smooth_spec = androidx.compose.animation.core.AnimationSpecKt.spring(0.85f32, 220.0f32, no_thresh)?
 
     let target_bg = if is_expanded {
-        compose_rgb(76u64, 29u64, 149u64)    // Deep Violet 900
+        compose_rgb(76u64, 29u64, 149u64)
     } else {
-        compose_rgb(237u64, 233u64, 254u64)  // Soft Violet 100
+        compose_rgb(237u64, 233u64, 254u64)
     }
     let target_fg = if is_expanded {
         compose_rgb(255u64, 255u64, 255u64)
@@ -934,18 +832,16 @@ pub fn MorphCardHost.invoke(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
     let shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(radius_dp)?
-    let on_click = ToggleExpanded { expanded_raw: me.expanded_raw }.into_java()?
-    let content = MorphCardContent {
-        is_expanded,
-        fg_color,
-        progress,
-        radius_dp,
-        elev_dp,
-    }.into_java()?
 
     androidx.compose.material3.SurfaceKt.surface_function0_function2(
-        on_click,
-        content,
+        ToggleExpanded { expanded_raw: me.expanded_raw }.into_java()?,
+        MorphCardContent {
+            is_expanded,
+            fg_color,
+            progress,
+            radius_dp,
+            elev_dp,
+        }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
             modifier: .Some(fill_w),
             shape: .Some(shape.as_shape()),
@@ -956,28 +852,22 @@ pub fn MorphCardHost.invoke(
         },
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function0")
-@java.override(invoke)
+@java.lambda
 pub struct ToggleExpanded {
     pub expanded_raw: u64,
 }
 
-pub fn ToggleExpanded.invoke(
-    mut me: ToggleExpanded,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+pub fn ToggleExpanded.call(
+    me: ToggleExpanded,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let state = androidx.compose.runtime.MutableIntState.from_raw(me.expanded_raw)
-    let cur = state.get_int_value()?
-    let next = if cur == 0i32 { 1i32 } else { 0i32 }
+    let next = if state.get_int_value()? == 0i32 { 1i32 } else { 0i32 }
     state.set_int_value(next)?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct MorphCardContent {
     pub is_expanded: bool,
     pub fg_color: i64,
@@ -986,34 +876,29 @@ pub struct MorphCardContent {
     pub elev_dp: f32,
 }
 
-pub fn MorphCardContent.invoke(
-    mut me: MorphCardContent,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn MorphCardContent.call(
+    me: MorphCardContent,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float(base_mod, 18.0f32)?
-    let inner = MorphCardColumn {
-        is_expanded: me.is_expanded,
-        fg_color: me.fg_color,
-        progress: me.progress,
-        radius_dp: me.radius_dp,
-        elev_dp: me.elev_dp,
-    }.into_java()?
     androidx.compose.foundation.layout.ColumnKt.column(
-        inner,
+        MorphCardColumn {
+            is_expanded: me.is_expanded,
+            fg_color: me.fg_color,
+            progress: me.progress,
+            radius_dp: me.radius_dp,
+            elev_dp: me.elev_dp,
+        }.into_java()?,
         androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
             modifier: .Some(padded),
             ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct MorphCardColumn {
     pub is_expanded: bool,
     pub fg_color: i64,
@@ -1022,17 +907,13 @@ pub struct MorphCardColumn {
     pub elev_dp: f32,
 }
 
-pub fn MorphCardColumn.invoke(
-    mut me: MorphCardColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn MorphCardColumn.call(
+    me: MorphCardColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    let title_style = typo.get_title_medium()?
-    let body_small = typo.get_body_small()?
 
     let heading = if me.is_expanded {
         "Spring Morph Card  [EXPANDED]"
@@ -1043,7 +924,7 @@ pub fn MorphCardColumn.invoke(
         heading,
         androidx.compose.material3.TextKt_TextOpts {
             color: .Some(me.fg_color),
-            style: .Some(title_style),
+            style: .Some(typo.get_title_medium()?),
             ..androidx.compose.material3.TextKt_TextOpts.default()
         },
         composer,
@@ -1058,7 +939,7 @@ pub fn MorphCardColumn.invoke(
         format_spring_stats(me.progress, me.radius_dp, me.elev_dp),
         androidx.compose.material3.TextKt_TextOpts {
             color: .Some(me.fg_color),
-            style: .Some(body_small),
+            style: .Some(typo.get_body_small()?),
             ..androidx.compose.material3.TextKt_TextOpts.default()
         },
         composer,
@@ -1082,12 +963,8 @@ pub fn MorphCardColumn.invoke(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         10.0f32,
     )?
-    let track_body = SpringBarBody {
-        fraction: clamped,
-        is_expanded: me.is_expanded,
-    }.into_java()?
     androidx.compose.material3.SurfaceKt.surface(
-        track_body,
+        SpringBarBody { fraction: clamped, is_expanded: me.is_expanded }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(track_mod),
             shape: .Some(track_shape.as_shape()),
@@ -1098,30 +975,24 @@ pub fn MorphCardColumn.invoke(
     )?
 
     // Compose AnimatedVisibility: animates enter/exit while keeping the slot table alive!
-    let vis_body = MorphDetailsBody { fg_color: me.fg_color }.into_java()?
     androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
         me.is_expanded,
-        vis_body,
+        MorphDetailsBody { fg_color: me.fg_color }.into_java()?,
         androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct SpringBarBody {
     pub fraction: f32,
     pub is_expanded: bool,
 }
 
-pub fn SpringBarBody.invoke(
-    mut me: SpringBarBody,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn SpringBarBody.call(
+    me: SpringBarBody,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill_frac = androidx.compose.foundation.layout.SizeKt.fill_max_height(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, me.fraction)?,
@@ -1133,9 +1004,8 @@ pub fn SpringBarBody.invoke(
         compose_rgb(109u64, 40u64, 217u64)
     }
     let bar_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(6.0f32)?
-    let empty_fn = EmptyUnit2 {}.into_java()?
     androidx.compose.material3.SurfaceKt.surface(
-        empty_fn,
+        EmptyContent {}.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(fill_frac),
             shape: .Some(bar_shape.as_shape()),
@@ -1144,35 +1014,28 @@ pub fn SpringBarBody.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
-pub struct EmptyUnit2 {}
+@java.lambda
+pub struct EmptyContent {}
 
-pub fn EmptyUnit2.invoke(
-    mut me: EmptyUnit2,
-    _composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+pub fn EmptyContent.call(
+    me: EmptyContent,
+    _composer: androidx.compose.runtime.Composer,
+) {
     let _ = me
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct MorphDetailsBody {
     pub fg_color: i64,
 }
 
-pub fn MorphDetailsBody.invoke(
-    mut me: MorphDetailsBody,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn MorphDetailsBody.call(
+    me: MorphDetailsBody,
+    _scope: androidx.compose.animation.AnimatedVisibilityScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
         base_mod,
@@ -1182,45 +1045,36 @@ pub fn MorphDetailsBody.invoke(
         0.0f32,
     )?
     let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    let body_med = typo.get_body_medium()?
-
     androidx.compose.material3.TextKt.text(
         "AnimatedVisibility live in Compose's slot table! Color, Dp corner radius, Dp elevation, and Float progress all run interruptible springs directly from Blood.",
         androidx.compose.material3.TextKt_TextOpts {
             modifier: .Some(padded),
             color: .Some(me.fg_color),
-            style: .Some(body_med),
+            style: .Some(typo.get_body_medium()?),
             ..androidx.compose.material3.TextKt_TextOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
 // ---------------------------------------------------------------------------
 // TAB 1: 10,000 Virtualized Items via Compose LazyColumn (SubcomposeLayout)
 // ---------------------------------------------------------------------------
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct LazyTabColumn {
     pub handles: AppHandles,
 }
 
-pub fn LazyTabColumn.invoke(
-    mut me: LazyTabColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn LazyTabColumn.call(
+    me: LazyTabColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
 
-    let status_body = LazyStatusBar {
-        selected_raw: me.handles.selected_raw,
-    }.into_java()?
     androidx.compose.material3.SurfaceKt.surface(
-        status_body,
+        LazyStatusBar { selected_raw: me.handles.selected_raw }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             color: .Some(compose_rgb(241u64, 245u64, 249u64)),
@@ -1232,12 +1086,8 @@ pub fn LazyTabColumn.invoke(
     let list_mod = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
     let content_pad = androidx.compose.foundation.layout.PaddingKt.padding_values(16.0f32)?
     let spacing = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.spaced_by(10.0f32)?.as_vertical()
-    let dsl_fn = LazyItemsDsl {
-        selected_raw: me.handles.selected_raw,
-    }.into_java()?
-
     androidx.compose.foundation.lazy.LazyDslKt.lazy_column(
-        dsl_fn,
+        LazyItemsDsl { selected_raw: me.handles.selected_raw }.into_java()?,
         androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts {
             modifier: .Some(list_mod),
             content_padding: .Some(content_pad),
@@ -1246,22 +1096,17 @@ pub fn LazyTabColumn.invoke(
         },
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct LazyStatusBar {
     pub selected_raw: u64,
 }
 
-pub fn LazyStatusBar.invoke(
-    mut me: LazyStatusBar,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn LazyStatusBar.call(
+    me: LazyStatusBar,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
         base_mod,
@@ -1286,61 +1131,48 @@ pub fn LazyStatusBar.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function1")
-@java.override(invoke)
+@java.lambda
 pub struct LazyItemsDsl {
     pub selected_raw: u64,
 }
 
-pub fn LazyItemsDsl.invoke(
-    mut me: LazyItemsDsl,
-    scope_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let scope = androidx.compose.foundation.lazy.LazyListScope.from_raw(scope_obj.raw)
+pub fn LazyItemsDsl.call(
+    me: LazyItemsDsl,
+    scope: androidx.compose.foundation.lazy.LazyListScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let no_key = kotlin.jvm.functions.Function1.from_raw(0u64)
-    let null_type = NullContentType {}.into_java()?
-    let item_fn = LazyRowRenderer {
-        selected_raw: me.selected_raw,
-    }.into_java()?
     scope.items(
         10000i32,
         no_key,
-        null_type,
-        item_fn,
+        NullContentType {}.into_java()?,
+        LazyRowRenderer { selected_raw: me.selected_raw }.into_java()?,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function1")
-@java.override(invoke)
+@java.lambda
 pub struct NullContentType {}
 
-pub fn NullContentType.invoke(
-    mut me: NullContentType,
-    _idx_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+pub fn NullContentType.call(
+    me: NullContentType,
+    _idx: i32,
+) -> Option<ns.android.runtime.JavaObject> {
     let _ = me
-    ns.android.runtime.JavaObject { raw: 0u64 }
+    .None
 }
 
-@java.extend("kotlin.jvm.functions.Function4")
-@java.override(invoke)
+@java.lambda
 pub struct LazyRowRenderer {
     pub selected_raw: u64,
 }
 
-pub fn LazyRowRenderer.invoke(
-    mut me: LazyRowRenderer,
-    _item_scope_obj: ns.android.runtime.JavaObject,
-    idx_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
-    let idx = java.lang.Integer.from_raw(idx_obj.raw).int_value()?
+pub fn LazyRowRenderer.call(
+    me: LazyRowRenderer,
+    _scope: androidx.compose.foundation.lazy.LazyItemScope,
+    idx: i32,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let sel = androidx.compose.runtime.MutableIntState.from_raw(me.selected_raw).get_int_value()?
     let is_selected = sel == idx
 
@@ -1359,18 +1191,10 @@ pub fn LazyRowRenderer.invoke(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
     let shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(14.0f32)?
-    let on_click = SelectRowClick {
-        selected_raw: me.selected_raw,
-        idx,
-    }.into_java()?
-    let card_body = LazyRowCardBody {
-        idx,
-        is_selected,
-    }.into_java()?
 
     androidx.compose.material3.SurfaceKt.surface_function0_function2(
-        on_click,
-        card_body,
+        SelectRowClick { selected_raw: me.selected_raw, idx }.into_java()?,
+        LazyRowCardBody { idx, is_selected }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
             modifier: .Some(fill_w),
             shape: .Some(shape.as_shape()),
@@ -1380,80 +1204,59 @@ pub fn LazyRowRenderer.invoke(
         },
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function0")
-@java.override(invoke)
+@java.lambda
 pub struct SelectRowClick {
     pub selected_raw: u64,
     pub idx: i32,
 }
 
-pub fn SelectRowClick.invoke(
-    mut me: SelectRowClick,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+pub fn SelectRowClick.call(
+    me: SelectRowClick,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let state = androidx.compose.runtime.MutableIntState.from_raw(me.selected_raw)
-    let cur = state.get_int_value()?
-    let next = if cur == me.idx { -1i32 } else { me.idx }
+    let next = if state.get_int_value()? == me.idx { -1i32 } else { me.idx }
     state.set_int_value(next)?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct LazyRowCardBody {
     pub idx: i32,
     pub is_selected: bool,
 }
 
-pub fn LazyRowCardBody.invoke(
-    mut me: LazyRowCardBody,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn LazyRowCardBody.call(
+    me: LazyRowCardBody,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float(base_mod, 14.0f32)?
-    let inner = LazyRowCardColumn {
-        idx: me.idx,
-        is_selected: me.is_selected,
-    }.into_java()?
     androidx.compose.foundation.layout.ColumnKt.column(
-        inner,
+        LazyRowCardColumn { idx: me.idx, is_selected: me.is_selected }.into_java()?,
         androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
             modifier: .Some(padded),
             ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct LazyRowCardColumn {
     pub idx: i32,
     pub is_selected: bool,
 }
 
-pub fn LazyRowCardColumn.invoke(
-    mut me: LazyRowCardColumn,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn LazyRowCardColumn.call(
+    me: LazyRowCardColumn,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-
-    let header_row = LazyRowHeader {
-        idx: me.idx,
-        is_selected: me.is_selected,
-    }.into_java()?
     let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
     androidx.compose.foundation.layout.RowKt.row(
-        header_row,
+        LazyRowHeader { idx: me.idx, is_selected: me.is_selected }.into_java()?,
         androidx.compose.foundation.layout.RowKt_RowOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             vertical_alignment: .Some(center_v),
@@ -1462,40 +1265,32 @@ pub fn LazyRowCardColumn.invoke(
         composer,
     )?
 
-    let detail_body = LazyRowDetail { idx: me.idx }.into_java()?
     androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
         me.is_selected,
-        detail_body,
+        LazyRowDetail { idx: me.idx }.into_java()?,
         androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
         composer,
     )?
-
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct LazyRowHeader {
     pub idx: i32,
     pub is_selected: bool,
 }
 
-pub fn LazyRowHeader.invoke(
-    mut me: LazyRowHeader,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn LazyRowHeader.call(
+    me: LazyRowHeader,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
 
-    // Colored pill badge
     let badge_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(10.0f32)?
     let badge_mod = androidx.compose.foundation.layout.SizeKt.size_modifier_float_float(base_mod, 44.0f32, 34.0f32)?
-    let badge_body = BadgeText { idx: me.idx }.into_java()?
     androidx.compose.material3.SurfaceKt.surface(
-        badge_body,
+        BadgeText { idx: me.idx }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(badge_mod),
             shape: .Some(badge_shape.as_shape()),
@@ -1525,26 +1320,21 @@ pub fn LazyRowHeader.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function2")
-@java.override(invoke)
+@java.lambda
 pub struct BadgeText {
     pub idx: i32,
 }
 
-pub fn BadgeText.invoke(
-    mut me: BadgeText,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn BadgeText.call(
+    me: BadgeText,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let center = androidx.compose.ui.Alignment.Companion()?.get_center()?
-    let box_body = BadgeTextInner { idx: me.idx }.into_java()?
     androidx.compose.foundation.layout.BoxKt.box__function3(
-        box_body,
+        BadgeTextInner { idx: me.idx }.into_java()?,
         androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
             content_alignment: .Some(center),
@@ -1552,22 +1342,18 @@ pub fn BadgeText.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct BadgeTextInner {
     pub idx: i32,
 }
 
-pub fn BadgeTextInner.invoke(
-    mut me: BadgeTextInner,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn BadgeTextInner.call(
+    me: BadgeTextInner,
+    _scope: androidx.compose.foundation.layout.BoxScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
     let num = me.idx + 1i32
     androidx.compose.material3.TextKt.text(
@@ -1579,22 +1365,18 @@ pub fn BadgeTextInner.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
-@java.extend("kotlin.jvm.functions.Function3")
-@java.override(invoke)
+@java.lambda
 pub struct LazyRowDetail {
     pub idx: i32,
 }
 
-pub fn LazyRowDetail.invoke(
-    mut me: LazyRowDetail,
-    _scope_obj: ns.android.runtime.JavaObject,
-    composer_obj: ns.android.runtime.JavaObject,
-    _changed_obj: ns.android.runtime.JavaObject,
-) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let composer = androidx.compose.runtime.Composer.from_raw(composer_obj.raw)
+pub fn LazyRowDetail.call(
+    me: LazyRowDetail,
+    _scope: androidx.compose.animation.AnimatedVisibilityScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
         base_mod,
@@ -1615,7 +1397,6 @@ pub fn LazyRowDetail.invoke(
         },
         composer,
     )?
-    kotlin.Unit.INSTANCE()?.as_object()
 }
 
 test "pure-Blood sin_f32 and cos_f32 match expected values" {

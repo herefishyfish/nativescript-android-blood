@@ -20,6 +20,8 @@ pub struct OverrideSpec {
     pub needs_jni: bool,
     pub explicit_java_sig: Option<str>,
     pub call_super: Option<ns.sbg.CallSuper>,
+    pub is_lambda: bool,
+    pub lambda_composable: bool,
 }
 
 @derive(Copy, Eq, Show)
@@ -39,6 +41,7 @@ pub struct ExtendedSpec {
     pub blood_namespace: str,
     pub blood_type: str,
     pub base_java: str,
+    pub is_lambda: bool,
     pub has_default: bool,
     pub has_on_release: bool,
     pub on_release_mut: bool,
@@ -716,11 +719,25 @@ pub fn SourceScan.mentions(scan: SourceScan, ident: str) -> bool {
     scan.identifiers.contains(ident)
 }
 
+priv fn is_composer_type_str(ty: str) -> bool {
+    ty == "androidx.compose.runtime.Composer" || ty == "Composer"
+}
+
+priv fn kotlin_function_invoke_sig(arity: u64) -> str {
+    let sig = "invoke("
+    for _ in 0..arity {
+        sig.push("Ljava/lang/Object;")
+    }
+    sig.push(")Ljava/lang/Object;")
+    sig
+}
+
 /// Parses one Blood source file's text and merges its findings into `scan`.
 pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenError } {
     let tokens = tokenize(code)
     let cur_ns = ""
     let pending_extend: Option<str> = .None
+    let pending_lambda = false
     let pending_overrides: Vec<DeclaredOverride> = []
     let has_pending_override_attr = false
     let i = 0u64
@@ -749,7 +766,7 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                 if has_parens {
                     let close = skip_balanced_parens(tokens, j)
                     if close >= tokens.len() {
-                        if attr_path == "java.extend" || attr_path == "java.override" {
+                        if attr_path == "java.extend" || attr_path == "java.override" || attr_path == "java.lambda" {
                             fail .InvalidDirective { message: "unterminated `@$attr_path` attribute" }
                         }
                         next_i = tokens.len()
@@ -763,10 +780,27 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     if pending_extend.is_some() {
                         fail .InvalidDirective { message: "duplicate `@java.extend` attribute" }
                     }
+                    if pending_lambda {
+                        fail .InvalidDirective { message: "`@java.extend` cannot be combined with `@java.lambda`" }
+                    }
                     pending_extend = .Some(parse_extend_attr(tokens, has_parens, arg_start, arg_end)?)
+                } else if attr_path == "java.lambda" {
+                    if pending_lambda {
+                        fail .InvalidDirective { message: "duplicate `@java.lambda` attribute" }
+                    }
+                    if pending_extend.is_some() || has_pending_override_attr {
+                        fail .InvalidDirective { message: "`@java.lambda` cannot be combined with `@java.extend` or `@java.override`" }
+                    }
+                    if has_parens && arg_end > arg_start {
+                        fail .InvalidDirective { message: "`@java.lambda` takes no arguments (arity is inferred from `.call(...)`)" }
+                    }
+                    pending_lambda = true
                 } else if attr_path == "java.override" {
                     if has_pending_override_attr {
                         fail .InvalidDirective { message: "duplicate `@java.override` attribute on the same struct" }
+                    }
+                    if pending_lambda {
+                        fail .InvalidDirective { message: "`@java.override` cannot be combined with `@java.lambda` (define `.call(...)` instead)" }
                     }
                     has_pending_override_attr = true
                     pending_overrides = parse_override_attr(tokens, has_parens, arg_start, arg_end)?
@@ -796,6 +830,7 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     scan.namespace_name = cur_ns.clone()
                 }
                 pending_extend = .None
+                pending_lambda = false
                 pending_overrides = []
                 has_pending_override_attr = false
                 i = j
@@ -813,6 +848,7 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                             blood_namespace: cur_ns.clone(),
                             blood_type: move struct_name,
                             base_java: move base_java,
+                            is_lambda: false,
                             has_default: false,
                             has_on_release: false,
                             on_release_mut: false,
@@ -821,6 +857,25 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                             overrides: [],
                         })
                         scan.pending_declared.push(std.mem.take(mut pending_overrides))
+                    } else if pending_lambda {
+                        let ref_fields = if tok_is_punct(tokens, i + 2, "{") {
+                            parse_struct_ref_fields(tokens, i + 2)
+                        } else {
+                            []
+                        }
+                        scan.extended.push(ExtendedSpec {
+                            blood_namespace: cur_ns.clone(),
+                            blood_type: move struct_name,
+                            base_java: "",
+                            is_lambda: true,
+                            has_default: false,
+                            has_on_release: false,
+                            on_release_mut: false,
+                            on_release_needs_jni: false,
+                            ref_fields: move ref_fields,
+                            overrides: [],
+                        })
+                        scan.pending_declared.push([])
                     } else if has_pending_override_attr {
                         fail .InvalidDirective { message: "`@java.override` on `$struct_name` requires `@java.extend`" }
                     }
@@ -829,11 +884,13 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     pending_extend = .None
                     i += 1
                 }
+                pending_lambda = false
                 pending_overrides = []
                 has_pending_override_attr = false
             }
             .Ident { text } if text == "fn" => {
                 pending_extend = .None
+                pending_lambda = false
                 pending_overrides = []
                 has_pending_override_attr = false
                 if parse_fn_header(tokens, i) is .Some(hdr) {
@@ -859,6 +916,8 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                         needs_jni: hdr.needs_jni,
                         explicit_java_sig: .None,
                         call_super: .None,
+                        is_lambda: false,
+                        lambda_composable: false,
                     }
                     scan.companion_fns.push_entry(move key, move ov)
                     i = hdr.end_idx
@@ -870,6 +929,7 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                 if text == "enum" || text == "const" || text == "test" || text == "trait" || text == "impl" ||
                    text == "service" || text == "layer" || text == "linear" {
                     pending_extend = .None
+                    pending_lambda = false
                     pending_overrides = []
                     has_pending_override_attr = false
                 }
@@ -897,7 +957,7 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
     }
 }
 
-/// Attaches discovered `default()` functions and `@java.override` companion methods to `@java.extend` specs.
+/// Attaches discovered `default()` functions, `@java.override` methods, and `@java.lambda` `.call(...)` methods.
 pub fn SourceScan.finalize(mut scan: SourceScan) fails { BindgenError } {
     let declared_lists = std.mem.take(mut scan.pending_declared)
     for idx in 0..scan.extended.len() {
@@ -910,6 +970,52 @@ pub fn SourceScan.finalize(mut scan: SourceScan) fails { BindgenError } {
             scan.extended[idx].has_on_release = true
             scan.extended[idx].on_release_mut = rel_info.0
             scan.extended[idx].on_release_needs_jni = rel_info.1
+        }
+        if scan.extended[idx].is_lambda {
+            let fkey = fn_key(scan.extended[idx].blood_namespace, ty, "call")
+            let matched = scan.companion_fns.get_view(fkey) ?? {
+                fail .InvalidDirective {
+                    message: "`@java.lambda` struct `$ty` requires a companion `pub fn $ty.call(...)`",
+                }
+            }
+            if matched.len() != 1u64 {
+                fail .InvalidDirective {
+                    message: "`@java.lambda` struct `$ty` must define exactly one `pub fn $ty.call(...)`",
+                }
+            }
+            let ov = matched[0].clone()
+            if ov.has_this {
+                fail .InvalidDirective {
+                    message: "`@java.lambda` `$ty.call(...)` cannot name a parameter `this`",
+                }
+            }
+            let n_params = ov.params.len()
+            let composable = n_params > 0u64 && is_composer_type_str(ov.params[n_params - 1u64].type_str)
+            let jvm_arity = if composable { n_params + 1u64 } else { n_params }
+            if jvm_arity > 22u64 {
+                fail .InvalidDirective {
+                    message: "`@java.lambda` `$ty.call(...)` requires Function$jvm_arity, exceeding Kotlin's Function22 limit",
+                }
+            }
+            let fn_iface = "kotlin.jvm.functions.Function$jvm_arity"
+            scan.extended[idx].base_java = fn_iface.clone()
+            scan.dotted_paths.push(move fn_iface)
+            if ov.ret_type.is_empty() {
+                scan.dotted_paths.push("kotlin.Unit")
+            } else if ov.ret_type.contains(".") {
+                scan.dotted_paths.push(ov.ret_type.clone())
+            }
+            for p in ov.params {
+                if p.type_str.contains(".") {
+                    scan.dotted_paths.push(p.type_str.clone())
+                }
+            }
+            ov.is_lambda = true
+            ov.lambda_composable = composable
+            ov.explicit_java_sig = .Some(kotlin_function_invoke_sig(jvm_arity))
+            ov.call_super = .Some(ns.sbg.CallSuper.Never)
+            scan.extended[idx].overrides.push(move ov)
+            continue
         }
         if idx < declared_lists.len() {
             for decl in declared_lists[idx] {
