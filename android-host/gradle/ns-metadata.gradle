@@ -1,15 +1,24 @@
 buildscript {
     repositories { mavenCentral() }
-    dependencies { classpath 'org.ow2.asm:asm:9.7' }
+    dependencies {
+        classpath 'org.ow2.asm:asm:9.7'
+        classpath 'org.jetbrains.kotlin:kotlin-metadata-jvm:2.0.21'
+    }
 }
 
+import kotlin.metadata.Attributes
+import kotlin.metadata.KmFunction
+import kotlin.metadata.jvm.JvmExtensionsKt
+import kotlin.metadata.jvm.JvmMetadataUtil
+import kotlin.metadata.jvm.KotlinClassMetadata
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.FieldVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
-import org.xml.sax.Attributes
+import org.objectweb.asm.Type
+import org.xml.sax.Attributes as SaxAttributes
 import org.xml.sax.helpers.DefaultHandler
 import javax.xml.parsers.SAXParserFactory
 import java.security.MessageDigest
@@ -71,6 +80,7 @@ abstract class GenerateNsMetadata extends DefaultTask {
         } : null
         def apiSince = apiVersions.present ? parseApiVersions(apiVersions.get().asFile) : [:]
         new File(out, 'nsClassFacts.tsv').withWriter('UTF-8') { w -> writeFacts(jars, patterns, apiSince, w) }
+        new File(out, 'nsComposeFacts.tsv').withWriter('UTF-8') { w -> writeComposeFacts(jars, patterns, w) }
         out.listFiles().sort().each { logger.lifecycle("ns-metadata: ${it.name} ${it.length()} bytes") }
     }
 
@@ -101,7 +111,7 @@ abstract class GenerateNsMetadata extends DefaultTask {
         }
     }
 
-    static int parseElementSince(Attributes attrs) {
+    static int parseElementSince(SaxAttributes attrs) {
         def raw = attrs.getValue('since')
         if (raw != null && !raw.trim().isEmpty()) {
             return parseSince(raw)
@@ -124,7 +134,7 @@ abstract class GenerateNsMetadata extends DefaultTask {
         spf.setNamespaceAware(false)
         spf.newSAXParser().parse(file, new DefaultHandler() {
             ApiClassSince current = null
-            @Override void startElement(String uri, String localName, String qName, Attributes attrs) {
+            @Override void startElement(String uri, String localName, String qName, SaxAttributes attrs) {
                 if (qName == 'class') {
                     def name = attrs.getValue('name')
                     if (name != null && !name.isEmpty()) {
@@ -240,6 +250,208 @@ abstract class GenerateNsMetadata extends DefaultTask {
                     }
                     for (Map.Entry<String, Integer> e : fieldSince.entrySet()) {
                         w.write("FS\t${e.key}\t${e.value}\n")
+                    }
+                }
+            }
+        }
+    }
+
+    static class AsmMethod {
+        int access
+        String name
+        String desc
+        boolean composableAnn
+    }
+
+    static String stripMangleSuffix(String name) {
+        int dash = name.indexOf('-')
+        return dash > 0 ? name.substring(0, dash) : name
+    }
+
+    static List<String> paramDescsOf(String jvmDesc) {
+        def types = Type.getArgumentTypes(jvmDesc)
+        def out = new ArrayList<String>(types.length)
+        for (Type t : types) out.add(t.getDescriptor())
+        return out
+    }
+
+    static KmFunction matchKmFunction(List<KmFunction> kmFuncs, String jvmName, List<String> realParamDescs, boolean isComposable) {
+        if (kmFuncs == null || kmFuncs.isEmpty()) return null
+        // 1. Exact JVM signature name match + real param prefix match
+        for (KmFunction fn : kmFuncs) {
+            def sig = JvmExtensionsKt.getSignature(fn)
+            if (sig == null) continue
+            if (sig.getName() == jvmName) {
+                def kmParams = paramDescsOf(sig.getDescriptor())
+                if (kmParams.size() == realParamDescs.size() && kmParams == realParamDescs) {
+                    return fn
+                }
+                if (isComposable && kmParams.size() >= realParamDescs.size() && kmParams.subList(0, realParamDescs.size()) == realParamDescs) {
+                    return fn
+                }
+            }
+        }
+        // 2. Fallback: unmangled Kotlin name match + exact real param count match
+        def baseName = stripMangleSuffix(jvmName)
+        KmFunction candidate = null
+        int matches = 0
+        for (KmFunction fn : kmFuncs) {
+            if (fn.getName() != baseName) continue
+            int extOffset = fn.getReceiverParameterType() != null ? 1 : 0
+            if (fn.getValueParameters().size() + extOffset == realParamDescs.size()) {
+                candidate = fn
+                matches++
+            }
+        }
+        return matches == 1 ? candidate : null
+    }
+
+    static void writeComposeFacts(Collection<File> jars, Collection<java.util.regex.Pattern> patterns, Writer w) {
+        def seen = new HashSet<String>()
+        jars.sort { it.name }.each { file ->
+            if (!file.name.endsWith('.jar')) return
+            new ZipFile(file).withCloseable { zip ->
+                zip.entries().findAll {
+                    it.name.endsWith('.class') && !it.name.startsWith('META-INF/') && !it.name.endsWith('-info.class')
+                }.sort { it.name }.each { entry ->
+                    def reader = zip.getInputStream(entry).withCloseable { new ClassReader(it.bytes) }
+                    if (!seen.add(reader.className)) return
+                    if (patterns != null && !patterns.any { it.matcher(reader.className).matches() }) return
+
+                    def methods = new ArrayList<AsmMethod>()
+                    int[] metaKind = [-1] as int[]
+                    int[][] metaMv = [null] as int[][]
+                    String[][] metaD1 = [null] as String[][]
+                    String[][] metaD2 = [null] as String[][]
+                    String[] metaXs = [''] as String[]
+                    String[] metaPn = [''] as String[]
+                    int[] metaXi = [0] as int[]
+
+                    reader.accept(new ClassVisitor(Opcodes.ASM9) {
+                        @Override AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                            if (desc != 'Lkotlin/Metadata;') return null
+                            return new AnnotationVisitor(Opcodes.ASM9) {
+                                @Override void visit(String name, Object value) {
+                                    if (name == 'k' && value instanceof Number) metaKind[0] = ((Number) value).intValue()
+                                    else if (name == 'mv' && value instanceof int[]) metaMv[0] = (int[]) value
+                                    else if (name == 'xs' && value instanceof String) metaXs[0] = (String) value
+                                    else if (name == 'pn' && value instanceof String) metaPn[0] = (String) value
+                                    else if (name == 'xi' && value instanceof Number) metaXi[0] = ((Number) value).intValue()
+                                }
+                                @Override AnnotationVisitor visitArray(String name) {
+                                    if (name != 'd1' && name != 'd2') return null
+                                    def list = new ArrayList<String>()
+                                    return new AnnotationVisitor(Opcodes.ASM9) {
+                                        @Override void visit(String n, Object v) {
+                                            if (v instanceof String) list.add((String) v)
+                                        }
+                                        @Override void visitEnd() {
+                                            String[] arr = list.toArray(new String[0])
+                                            if (name == 'd1') metaD1[0] = arr
+                                            else metaD2[0] = arr
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        @Override MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                            boolean skip = (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) != 0
+                            if (skip) return null
+                            if ((access & Opcodes.ACC_PUBLIC) == 0) return null
+                            if (name == '<init>' || name == '<clinit>') return null
+                            if (name.endsWith('$default') || name.endsWith('$annotations') || name.startsWith('access$')) return null
+                            def m = new AsmMethod(access: access, name: name, desc: desc, composableAnn: false)
+                            methods.add(m)
+                            return new MethodVisitor(Opcodes.ASM9) {
+                                @Override AnnotationVisitor visitAnnotation(String adesc, boolean visible) {
+                                    if (adesc == 'Landroidx/compose/runtime/Composable;') m.composableAnn = true
+                                    return null
+                                }
+                            }
+                        }
+                    }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+
+                    if (metaKind[0] < 0) return
+
+                    List<KmFunction> kmFuncs = []
+                    try {
+                        def header = JvmMetadataUtil.Metadata(
+                            metaKind[0],
+                            metaMv[0] ?: ([2, 0, 0] as int[]),
+                            metaD1[0] ?: (new String[0]),
+                            metaD2[0] ?: (new String[0]),
+                            metaXs[0] ?: '',
+                            metaPn[0] ?: '',
+                            metaXi[0]
+                        )
+                        def kcm = KotlinClassMetadata.readLenient(header)
+                        if (kcm instanceof KotlinClassMetadata.Class) {
+                            def kmClass = ((KotlinClassMetadata.Class) kcm).getKmClass()
+                            kmFuncs = kmClass.getFunctions()
+                        } else if (kcm instanceof KotlinClassMetadata.FileFacade) {
+                            kmFuncs = ((KotlinClassMetadata.FileFacade) kcm).getKmPackage().getFunctions()
+                        } else if (kcm instanceof KotlinClassMetadata.MultiFileClassPart) {
+                            kmFuncs = ((KotlinClassMetadata.MultiFileClassPart) kcm).getKmPackage().getFunctions()
+                        }
+                    } catch (Throwable ignored) {
+                        // Fall back to ASM-only analysis for any unusual metadata.
+                    }
+
+                    for (AsmMethod m : methods) {
+                        def argDescs = paramDescsOf(m.desc)
+                        int composerIdx = argDescs.indexOf('Landroidx/compose/runtime/Composer;')
+                        if (composerIdx >= 0) {
+                            boolean trailingAllInts = true
+                            int trailingInts = argDescs.size() - composerIdx - 1
+                            if (trailingInts < 1) trailingAllInts = false
+                            for (int i = composerIdx + 1; i < argDescs.size(); i++) {
+                                if (argDescs.get(i) != 'I') {
+                                    trailingAllInts = false
+                                    break
+                                }
+                            }
+                            if (trailingAllInts) {
+                                boolean isStatic = (m.access & Opcodes.ACC_STATIC) != 0
+                                int realCount = composerIdx
+                                int changedSlots = realCount + (isStatic ? 0 : 1)
+                                int expectedChangedInts = changedSlots == 0 ? 1 : (int) ((changedSlots + 9) / 10)
+                                int expectedDefaultInts = realCount == 0 ? 1 : (int) ((realCount + 31) / 32)
+                                int defaultInts = (trailingInts == expectedChangedInts + expectedDefaultInts) ? expectedDefaultInts : 0
+                                int changedInts = defaultInts > 0 ? expectedChangedInts : trailingInts
+                                def realParamDescs = argDescs.subList(0, realCount)
+                                def kmFn = matchKmFunction(kmFuncs, m.name, realParamDescs, true)
+                                String kotlinName = kmFn != null ? kmFn.getName() : stripMangleSuffix(m.name)
+                                long defaultMask = 0L
+                                def paramNames = new ArrayList<String>(realCount)
+                                for (int i = 0; i < realCount; i++) paramNames.add("p${i}")
+                                if (kmFn != null) {
+                                    int extOffset = kmFn.getReceiverParameterType() != null ? 1 : 0
+                                    if (extOffset == 1 && realCount > 0) paramNames.set(0, 'receiver')
+                                    def vps = kmFn.getValueParameters()
+                                    for (int i = 0; i < vps.size(); i++) {
+                                        int jIdx = i + extOffset
+                                        if (jIdx < realCount) {
+                                            def vp = vps.get(i)
+                                            paramNames.set(jIdx, vp.getName())
+                                            if (defaultInts > 0 && Attributes.getDeclaresDefaultValue(vp) && jIdx < 63) {
+                                                defaultMask |= (1L << jIdx)
+                                            }
+                                        }
+                                    }
+                                }
+                                w.write("CF\t${reader.className}\t${isStatic ? 1 : 0}\t${m.name}\t${m.desc}\t${kotlinName}\t${realCount}\t${changedInts}\t${defaultInts}\t${defaultMask}\t${paramNames.join(',')}\n")
+                                continue
+                            }
+                        }
+                        if (m.name.contains('-')) {
+                            boolean isStatic = (m.access & Opcodes.ACC_STATIC) != 0
+                            def kmFn = matchKmFunction(kmFuncs, m.name, argDescs, false)
+                            String kotlinName = kmFn != null ? kmFn.getName() : stripMangleSuffix(m.name)
+                            if (kotlinName != m.name) {
+                                w.write("KA\t${reader.className}\t${isStatic ? 1 : 0}\t${m.name}\t${m.desc}\t${kotlinName}\n")
+                            }
+                        }
                     }
                 }
             }

@@ -350,3 +350,45 @@ test "malformed_since_records_are_rejected" {
         assert r.is_err()
     }
 }
+
+test "compose_facts_parse_and_lookup" {
+    let tsv = "CF\tandroidx/compose/material3/TextKt\t1\tText--4IGK_g\t(Ljava/lang/String;Landroidx/compose/runtime/Composer;II)V\tText\t1\t1\t1\t0\ttext\n"
+    tsv.push("CF\tandroidx/compose/material3/MaterialTheme\t0\tgetColorScheme\t(Landroidx/compose/runtime/Composer;I)Landroidx/compose/material3/ColorScheme;\tgetColorScheme\t0\t1\t0\t0\t\n")
+    tsv.push("KA\tandroidx/compose/foundation/layout/PaddingKt\t1\tpadding-3ABfNKs\t(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\tpadding\n")
+    let cf = ComposeFacts.parse(tsv)?
+
+    let text_fn = cf.compose_fn(
+        "androidx/compose/material3/TextKt",
+        "Text--4IGK_g",
+        "(Ljava/lang/String;Landroidx/compose/runtime/Composer;II)V",
+    ) ?? { assert false; return }
+    assert text_fn.is_static
+    assert text_fn.kotlin_name == "Text"
+    assert text_fn.real_count == 1u32
+    assert text_fn.changed_ints == 1u32
+    assert text_fn.default_ints == 1u32
+    assert text_fn.default_mask == 0u64
+    assert text_fn.param_names.len() == 1
+    assert text_fn.param_names[0] == "text"
+
+    let theme_fn = cf.compose_fn(
+        "androidx/compose/material3/MaterialTheme",
+        "getColorScheme",
+        "(Landroidx/compose/runtime/Composer;I)Landroidx/compose/material3/ColorScheme;",
+    ) ?? { assert false; return }
+    assert !theme_fn.is_static
+    assert theme_fn.real_count == 0u32
+    assert theme_fn.param_names.is_empty()
+
+    let alias = cf.kotlin_alias(
+        "androidx/compose/foundation/layout/PaddingKt",
+        "padding-3ABfNKs",
+        "(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;",
+    ) ?? { assert false; return }
+    assert alias.is_static
+    assert alias.kotlin_name == "padding"
+
+    assert cf.compose_fn("androidx/compose/material3/TextKt", "Missing", "()V").is_none()
+    assert cf.kotlin_alias("androidx/compose/foundation/layout/PaddingKt", "missing", "()V").is_none()
+}
+

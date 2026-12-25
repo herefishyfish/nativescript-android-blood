@@ -274,8 +274,22 @@ priv fn clone_names(src: ClassNames) -> ClassNames {
     ClassNames { used, methods }
 }
 
+priv fn clamp_ident(name: str, max_len: u64) -> str {
+    if name.len() <= max_len {
+        return name.clone()
+    }
+    let bytes = std.bytes.of_str(name)
+    let end = max_len
+    // Avoid splitting a multi-byte UTF-8 sequence.
+    while end > 1u64 && (bytes[end] & 0xC0u8) == 0x80u8 {
+        end -= 1u64
+    }
+    let slice: view str = name[0..end]
+    slice.to_owned()
+}
+
 priv fn pick_overload_name(used: Set<str>, info: ns.android.metadata.MethodInfo) -> str {
-    let plain = method_name(info.name)
+    let plain = clamp_ident(method_name(info.name), 100u64)
     if !used.contains(plain) {
         return plain
     }
@@ -284,6 +298,7 @@ priv fn pick_overload_name(used: Set<str>, info: ns.android.metadata.MethodInfo)
         suffixed.push("_")
         suffixed.push(overload_suffix(p))
     }
+    suffixed = clamp_ident(suffixed, 100u64)
     if !used.contains(suffixed) {
         return suffixed
     }
@@ -403,7 +418,15 @@ priv fn add_transitive_mentions(mut classes: Map<str, BindingEntry>, m: ns.andro
             let methods = name_class_methods(m, cid, mut name_cache)
             for me in methods {
                 if me.info.signature.ret is .Some(ret) {
-                    if src.mentions(me.blood_name) {
+                    let mentioned = src.mentions(me.blood_name)
+                    if !mentioned {
+                        if m.compose_fn(cid, me.info.name, me.info.jni_signature) is .Some(cf) {
+                            mentioned = src.mentions(method_name(cf.kotlin_name))
+                        } else if m.kotlin_alias(cid, me.info.name, me.info.jni_signature) is .Some(ka) {
+                            mentioned = src.mentions(method_name(ka.kotlin_name))
+                        }
+                    }
+                    if mentioned {
                         if element_class_id(ret) is .Some(rcid) {
                             add_class(mut classes, m, rcid, true)
                         }
@@ -636,7 +659,7 @@ priv fn emit_method_fn(
     info: ns.android.metadata.MethodInfo,
     gate: Option<u32>,
     mut alloc: SlotAlloc,
-) {
+) -> (u64, u64) {
     let cslot = alloc.class_slot(owner_jni)
     let mslot = alloc.member_slot()
     let cls_lit = blood_str_literal(owner_jni)
@@ -703,6 +726,382 @@ priv fn emit_method_fn(
         }
     }
     out.push("}\n")
+    (cslot, mslot)
+}
+
+priv struct ComposeCandidate {
+    info: ns.android.metadata.MethodInfo,
+    fact: ns.android.metadata.ComposeFnFact,
+    cslot: u64,
+    mslot: u64,
+    gate: Option<u32>,
+}
+
+priv struct AliasCandidate {
+    raw_name: str,
+    info: ns.android.metadata.MethodInfo,
+    fact: ns.android.metadata.KotlinAliasFact,
+    gate: Option<u32>,
+}
+
+priv fn is_valid_compose_fact(cf: ns.android.metadata.ComposeFnFact, sig: ns.android.metadata.Signature) -> bool {
+    let rc = cf.real_count.to_u64()
+    if rc > 63u64 {
+        return false
+    }
+    let expected = rc + 1u64 + cf.changed_ints.to_u64() + cf.default_ints.to_u64()
+    if expected != sig.params.len() {
+        return false
+    }
+    if cf.param_names.len() != rc {
+        return false
+    }
+    match sig.params[rc] {
+        .Class { jni_name, .. } => jni_name == "androidx/compose/runtime/Composer",
+        _ => false,
+    }
+}
+
+priv fn param_has_default(cf: ns.android.metadata.ComposeFnFact, idx: u64) -> bool {
+    cf.default_ints > 0u32 && idx < 63u64 && (cf.default_mask & (1u64 << idx)) != 0u64
+}
+
+priv fn has_any_default_param(cf: ns.android.metadata.ComposeFnFact) -> bool {
+    if cf.default_ints == 0u32 || cf.default_mask == 0u64 {
+        return false
+    }
+    for i in 0..cf.real_count.to_u64() {
+        if param_has_default(cf, i) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn count_real_text_params(sig: ns.android.metadata.Signature, rc: u64) -> u64 {
+    let n = 0u64
+    for i in 0..rc {
+        if is_text_param(sig.params[i]) {
+            n += 1u64
+        }
+    }
+    n
+}
+
+priv fn compare_compose_candidates(a: ComposeCandidate, b: ComposeCandidate) -> Ordering {
+    let c1 = a.fact.kotlin_name.cmp(b.fact.kotlin_name)
+    if c1 != .Equal { return c1 }
+    if a.fact.real_count < b.fact.real_count { return .Less }
+    if a.fact.real_count > b.fact.real_count { return .Greater }
+    let ta = count_real_text_params(a.info.signature, a.fact.real_count.to_u64())
+    let tb = count_real_text_params(b.info.signature, b.fact.real_count.to_u64())
+    if ta > tb { return .Less }
+    if ta < tb { return .Greater }
+    a.info.jni_signature.cmp(b.info.jni_signature)
+}
+
+priv fn compare_alias_candidates(a: AliasCandidate, b: AliasCandidate) -> Ordering {
+    let c1 = a.fact.kotlin_name.cmp(b.fact.kotlin_name)
+    if c1 != .Equal { return c1 }
+    let pa = a.info.signature.params.len()
+    let pb = b.info.signature.params.len()
+    if pa < pb { return .Less }
+    if pa > pb { return .Greater }
+    let pra = count_primitives(a.info.signature)
+    let prb = count_primitives(b.info.signature)
+    if pra < prb { return .Less }
+    if pra > prb { return .Greater }
+    let ta = count_text_params(a.info.signature)
+    let tb = count_text_params(b.info.signature)
+    if ta > tb { return .Less }
+    if ta < tb { return .Greater }
+    a.info.jni_signature.cmp(b.info.jni_signature)
+}
+
+priv fn pick_compose_name(
+    used: Set<str>,
+    cf: ns.android.metadata.ComposeFnFact,
+    sig: ns.android.metadata.Signature,
+) -> str {
+    let plain = clamp_ident(method_name(cf.kotlin_name), 96u64)
+    if !used.contains(plain) {
+        return plain
+    }
+    let rc = cf.real_count.to_u64()
+    let req_suffixed = plain.clone()
+    let has_req = false
+    for i in 0..rc {
+        if !param_has_default(cf, i) {
+            has_req = true
+            req_suffixed.push("_")
+            req_suffixed.push(overload_suffix(sig.params[i]))
+        }
+    }
+    req_suffixed = clamp_ident(req_suffixed, 96u64)
+    if has_req && !used.contains(req_suffixed) {
+        return req_suffixed
+    }
+    let all_suffixed = plain.clone()
+    for i in 0..rc {
+        all_suffixed.push("_")
+        all_suffixed.push(overload_suffix(sig.params[i]))
+    }
+    all_suffixed = clamp_ident(all_suffixed, 96u64)
+    if !used.contains(all_suffixed) {
+        return all_suffixed
+    }
+    loop (n: u64 = 2) {
+        let candidate = "${all_suffixed}_$n"
+        if !used.contains(candidate) {
+            return candidate
+        }
+        continue(n + 1)
+    }
+}
+
+priv fn pick_alias_name(
+    used: Set<str>,
+    kotlin_name: str,
+    sig: ns.android.metadata.Signature,
+) -> str {
+    let plain = clamp_ident(method_name(kotlin_name), 100u64)
+    if !used.contains(plain) {
+        return plain
+    }
+    let suffixed = plain.clone()
+    for p in sig.params {
+        suffixed.push("_")
+        suffixed.push(overload_suffix(p))
+    }
+    suffixed = clamp_ident(suffixed, 100u64)
+    if !used.contains(suffixed) {
+        return suffixed
+    }
+    loop (n: u64 = 2) {
+        let candidate = "${suffixed}_$n"
+        if !used.contains(candidate) {
+            return candidate
+        }
+        continue(n + 1)
+    }
+}
+
+priv fn zero_jvalue(ty: ns.android.metadata.JType) -> str {
+    match ty {
+        .Primitive(p) => match p {
+            .Boolean => "ns.android.runtime.JValue.from_bool(false)",
+            .Byte => "ns.android.runtime.JValue.from_i8(0i8)",
+            .Char => "ns.android.runtime.JValue.from_u16(0u16)",
+            .Short => "ns.android.runtime.JValue.from_i16(0i16)",
+            .Int => "ns.android.runtime.JValue.from_i32(0i32)",
+            .Long => "ns.android.runtime.JValue.from_i64(0i64)",
+            .Float => "ns.android.runtime.JValue.from_f32(0.0f32)",
+            .Double => "ns.android.runtime.JValue.from_f64(0.0f64)",
+        },
+        _ => "ns.android.runtime.JValue.null()",
+    }
+}
+
+priv fn unique_name(mut used: Set<str>, move base: str) -> str {
+    let trimmed = clamp_ident(base, 112u64)
+    if !used.contains(trimmed) {
+        used.insert(trimmed.clone())
+        return trimmed
+    }
+    loop (n: u64 = 2) {
+        let cand = "${trimmed}_$n"
+        if !used.contains(cand) {
+            used.insert(cand.clone())
+            return cand
+        }
+        continue(n + 1)
+    }
+}
+
+priv fn emit_compose_fn(
+    mut out: str,
+    owner_jni: str,
+    owner_type: str,
+    cname: str,
+    cand: ComposeCandidate,
+    mut used_structs: Set<str>,
+) {
+    let cf = cand.fact
+    let info = cand.info
+    let rc = cf.real_count.to_u64()
+    let has_opts = has_any_default_param(cf)
+
+    let used_field_names: Set<str> = Set.new()
+    let used_param_names: Set<str> = Set.new()
+    used_param_names.insert("obj")
+    used_param_names.insert("opts")
+    used_param_names.insert("composer")
+    let param_idents: Vec<str> = []
+    for i in 0..rc {
+        let base = identifier(snake_case(cf.param_names[i]))
+        if param_has_default(cf, i) {
+            param_idents.push(unique_name(mut used_field_names, move base))
+        } else {
+            param_idents.push(unique_name(mut used_param_names, move base))
+        }
+    }
+
+    let opts_ty = ""
+    if has_opts {
+        let base_opts = "${owner_type}_${pascal_from_snake(cname)}Opts"
+        opts_ty = unique_name(mut used_structs, move base_opts)
+        out.push("pub struct $opts_ty {\n")
+        for i in 0..rc {
+            if param_has_default(cf, i) {
+                let pty = blood_param_type(info.signature.params[i])
+                out.push("    pub ${param_idents[i]}: Option<$pty>,\n")
+            }
+        }
+        out.push("}\n")
+        out.push("pub fn $opts_ty.default() -> $opts_ty {\n")
+        out.push("    $opts_ty {\n")
+        for i in 0..rc {
+            if param_has_default(cf, i) {
+                out.push("        ${param_idents[i]}: .None,\n")
+            }
+        }
+        out.push("    }\n")
+        out.push("}\n")
+    }
+
+    let params: Vec<str> = []
+    if !info.is_static {
+        params.push("obj: $owner_type")
+    }
+    for i in 0..rc {
+        if !param_has_default(cf, i) {
+            let pty = blood_param_type(info.signature.params[i])
+            params.push("${param_idents[i]}: $pty")
+        }
+    }
+    if has_opts {
+        params.push("opts: $opts_ty")
+    }
+    let composer_ty = blood_param_type(info.signature.params[rc])
+    params.push("composer: $composer_ty")
+
+    let ret_str = match info.signature.ret {
+        .Some(r) => " -> ${blood_ret_type(r)}",
+        .None => "",
+    }
+    let cls_lit = blood_str_literal(owner_jni)
+    let meth_lit = blood_str_literal(info.name)
+    let sig_lit = blood_str_literal(info.jni_signature)
+    let what_lit = blood_str_literal("$owner_type.$cname")
+
+    out.push("pub fn $owner_type.$cname(${std.text.join(params, ", ")})$ret_str ${needs_clause(cand.gate)} fails { ns.android.runtime.JavaError } {\n")
+    emit_api_gate_stmt(mut out, cand.gate)
+
+    if has_opts {
+        for d in 0..cf.default_ints.to_u64() {
+            out.push("    let dmask_$d = 0u32\n")
+        }
+    }
+
+    let jvals: Vec<str> = []
+    for i in 0..rc {
+        let p = info.signature.params[i]
+        let pname = param_idents[i]
+        if param_has_default(cf, i) {
+            let word = i / 32u64
+            let bit = i % 32u64
+            if is_text_param(p) {
+                out.push("    let s$i = match opts.$pname {\n")
+                out.push("        .Some(v) => ns.android.runtime.Jni.new_string(v)?,\n")
+                out.push("        .None => {\n")
+                out.push("            dmask_$word = dmask_$word | (1u32 << ${bit}u32)\n")
+                out.push("            0u64\n")
+                out.push("        }\n")
+                out.push("    }\n")
+                out.push("    defer { if s$i != 0u64 { ns.android.runtime.Jni.delete_local_ref(s$i) } }\n")
+                jvals.push("ns.android.runtime.JValue.from_obj(s$i)")
+            } else {
+                out.push("    let jv$i = match opts.$pname {\n")
+                out.push("        .Some(v) => ${jvalue_ctor(p, "v")},\n")
+                out.push("        .None => {\n")
+                out.push("            dmask_$word = dmask_$word | (1u32 << ${bit}u32)\n")
+                out.push("            ${zero_jvalue(p)}\n")
+                out.push("        }\n")
+                out.push("    }\n")
+                jvals.push("jv$i")
+            }
+        } else if is_text_param(p) {
+            out.push("    let s$i = ns.android.runtime.Jni.new_string($pname)?\n")
+            out.push("    defer ns.android.runtime.Jni.delete_local_ref(s$i)\n")
+            jvals.push("ns.android.runtime.JValue.from_obj(s$i)")
+        } else {
+            jvals.push(jvalue_ctor(p, pname))
+        }
+    }
+    jvals.push("ns.android.runtime.JValue.from_obj(composer.raw)")
+    for _ in 0..cf.changed_ints.to_u64() {
+        jvals.push("ns.android.runtime.JValue.from_i32(0i32)")
+    }
+    for d in 0..cf.default_ints.to_u64() {
+        if has_opts {
+            jvals.push("ns.android.runtime.JValue.from_i32(dmask_$d.to_i32())")
+        } else {
+            jvals.push("ns.android.runtime.JValue.from_i32(0i32)")
+        }
+    }
+    let args_arr = "[${std.text.join(jvals, ", ")}]"
+
+    if info.is_static {
+        match info.signature.ret {
+            .None => {
+                out.push("    ns.android.runtime.Jni.call_static_void(${cand.cslot}u64, ${cand.mslot}u64, $cls_lit, $meth_lit, $sig_lit, $args_arr)?\n")
+            }
+            .Some(r) => {
+                let sfx = jni_call_suffix(r)
+                let call = "ns.android.runtime.Jni.call_static_$sfx(${cand.cslot}u64, ${cand.mslot}u64, $cls_lit, $meth_lit, $sig_lit, $args_arr)"
+                emit_ret_conversion(mut out, r, call, what_lit)
+            }
+        }
+    } else {
+        match info.signature.ret {
+            .None => {
+                out.push("    ns.android.runtime.Jni.call_void(${cand.cslot}u64, ${cand.mslot}u64, $cls_lit, obj.raw, $meth_lit, $sig_lit, $args_arr)?\n")
+            }
+            .Some(r) => {
+                let sfx = jni_call_suffix(r)
+                let call = "ns.android.runtime.Jni.call_$sfx(${cand.cslot}u64, ${cand.mslot}u64, $cls_lit, obj.raw, $meth_lit, $sig_lit, $args_arr)"
+                emit_ret_conversion(mut out, r, call, what_lit)
+            }
+        }
+    }
+    out.push("}\n")
+}
+
+priv fn emit_alias_fn(
+    mut out: str,
+    owner_type: str,
+    alias_name: str,
+    cand: AliasCandidate,
+) {
+    let info = cand.info
+    let params: Vec<str> = []
+    let fwd_args: Vec<str> = []
+    if !info.is_static {
+        params.push("obj: $owner_type")
+        fwd_args.push("obj")
+    }
+    for i in 0..info.signature.params.len() {
+        let pty = blood_param_type(info.signature.params[i])
+        params.push("a$i: $pty")
+        fwd_args.push("a$i")
+    }
+    let ret_str = match info.signature.ret {
+        .Some(r) => " -> ${blood_ret_type(r)}",
+        .None => "",
+    }
+    out.push("pub fn $owner_type.$alias_name(${std.text.join(params, ", ")})$ret_str ${needs_clause(cand.gate)} fails { ns.android.runtime.JavaError } {\n")
+    out.push("    $owner_type.${cand.raw_name}(${std.text.join(fwd_args, ", ")})?\n")
+    out.push("}\n")
 }
 
 priv fn emit_class(
@@ -763,9 +1162,20 @@ priv fn emit_class(
     }
 
     let emitted_keys: Set<str> = Set.new()
+    let compose_cands: Vec<ComposeCandidate> = []
+    let alias_cands: Vec<AliasCandidate> = []
     let own_methods = name_class_methods(m, cid, mut name_cache)
-    for me in own_methods {
-        let bname = me.blood_name.clone()
+    for me in move own_methods {
+        let cf_opt = m.compose_fn(cid, me.info.name, me.info.jni_signature)
+        let is_compose = match cf_opt {
+            .Some(cf) => is_valid_compose_fact(cf, me.info.signature),
+            .None => false,
+        }
+        let bname = if is_compose {
+            "raw_${me.blood_name}"
+        } else {
+            me.blood_name.clone()
+        }
         if used.contains(bname) {
             let alt = "java_$bname"
             let final_name = alt.clone()
@@ -780,7 +1190,44 @@ priv fn emit_class(
         let mkey = method_key(me.info.name, me.info.signature.params_descriptor())
         emitted_keys.insert(move mkey)
         let gate = method_api_gate(m, cid, me.info, min_sdk)
-        emit_method_fn(mut out, jni_name, ty, bname, me.info, gate, mut alloc)
+        let (cslot, mslot) = emit_method_fn(mut out, jni_name, ty, bname, me.info, gate, mut alloc)
+        if is_compose {
+            if cf_opt is .Some(cf) {
+                compose_cands.push(ComposeCandidate {
+                    info: move me.info,
+                    fact: move cf,
+                    cslot,
+                    mslot,
+                    gate,
+                })
+            }
+        } else if m.kotlin_alias(cid, me.info.name, me.info.jni_signature) is .Some(ka) {
+            alias_cands.push(AliasCandidate {
+                raw_name: move bname,
+                info: move me.info,
+                fact: move ka,
+                gate,
+            })
+        }
+    }
+
+    if !compose_cands.is_empty() {
+        compose_cands.sort_by { a, b => compare_compose_candidates(a, b) }
+        let used_structs: Set<str> = Set.new()
+        for cand in move compose_cands {
+            let cname = pick_compose_name(used, cand.fact, cand.info.signature)
+            used.insert(cname.clone())
+            emit_compose_fn(mut out, jni_name, ty, cname, cand, mut used_structs)
+        }
+    }
+
+    if !alias_cands.is_empty() {
+        alias_cands.sort_by { a, b => compare_alias_candidates(a, b) }
+        for cand in move alias_cands {
+            let aname = pick_alias_name(used, cand.fact.kotlin_name, cand.info.signature)
+            used.insert(aname.clone())
+            emit_alias_fn(mut out, ty, aname, cand)
+        }
     }
 
     // Emit inherited non-constructor instance methods because Blood has no Deref coercion.
@@ -804,7 +1251,7 @@ priv fn emit_class(
             emitted_keys.insert(move mkey)
             used.insert(me.blood_name.clone())
             let gate = method_api_gate(m, cid, me.info, min_sdk)
-            emit_method_fn(mut out, jni_name, ty, me.blood_name, me.info, gate, mut alloc)
+            let _ = emit_method_fn(mut out, jni_name, ty, me.blood_name, me.info, gate, mut alloc)
         }
     }
 

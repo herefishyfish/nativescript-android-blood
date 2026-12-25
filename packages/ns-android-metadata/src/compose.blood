@@ -1,0 +1,210 @@
+namespace ns.android.metadata
+
+pub struct ComposeFnFact {
+    pub is_static: bool,
+    pub jvm_name: str,
+    pub jvm_desc: str,
+    pub kotlin_name: str,
+    pub real_count: u32,
+    pub changed_ints: u32,
+    pub default_ints: u32,
+    pub default_mask: u64,
+    pub param_names: Vec<str>,
+}
+
+pub fn ComposeFnFact.clone_fact(f: ComposeFnFact) -> ComposeFnFact {
+    ComposeFnFact {
+        is_static: f.is_static,
+        jvm_name: f.jvm_name.clone(),
+        jvm_desc: f.jvm_desc.clone(),
+        kotlin_name: f.kotlin_name.clone(),
+        real_count: f.real_count,
+        changed_ints: f.changed_ints,
+        default_ints: f.default_ints,
+        default_mask: f.default_mask,
+        param_names: f.param_names.clone(),
+    }
+}
+
+pub struct KotlinAliasFact {
+    pub is_static: bool,
+    pub jvm_name: str,
+    pub jvm_desc: str,
+    pub kotlin_name: str,
+}
+
+pub fn KotlinAliasFact.clone_fact(f: KotlinAliasFact) -> KotlinAliasFact {
+    KotlinAliasFact {
+        is_static: f.is_static,
+        jvm_name: f.jvm_name.clone(),
+        jvm_desc: f.jvm_desc.clone(),
+        kotlin_name: f.kotlin_name.clone(),
+    }
+}
+
+pub struct ComposeClassFacts {
+    pub composables: Map<str, ComposeFnFact>,
+    pub aliases: Map<str, KotlinAliasFact>,
+}
+
+pub struct ComposeFacts {
+    pub classes: Map<str, ComposeClassFacts>,
+}
+
+priv fn parse_compose_u64(s: view str) -> u64 fails { MetadataError } {
+    try {
+        std.num.parse_u64(s.to_owned())?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            fail MetadataError.Malformed { message: "bad integer in nsComposeFacts.tsv" }
+        }
+    }
+}
+
+priv fn parse_compose_u32(s: view str) -> u32 fails { MetadataError } {
+    let v = parse_compose_u64(s)?
+    if v > 4294967295u64 {
+        fail MetadataError.Malformed { message: "u32 overflow in nsComposeFacts.tsv" }
+    }
+    v.to_u32()
+}
+
+priv fn parse_compose_bool(s: view str) -> bool fails { MetadataError } {
+    if s == "1" {
+        true
+    } else if s == "0" {
+        false
+    } else {
+        fail MetadataError.Malformed { message: "bad boolean in nsComposeFacts.tsv" }
+    }
+}
+
+priv fn split_compose_csv(s: view str) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.is_empty() {
+        return out
+    }
+    let bytes = std.bytes.of_str(s.to_owned())
+    let n = bytes.len()
+    let at = 0u64
+    while at < n {
+        let next = std.bytes.find_byte(bytes, at, n, 44u8)
+        if next > at {
+            let part = s[at..next]
+            out.push(part.clone())
+        }
+        at = if next < n { next + 1 } else { n }
+    }
+    out
+}
+
+priv fn compose_member_key(jvm_name: str, jvm_desc: str) -> str {
+    "$jvm_name$jvm_desc"
+}
+
+pub fn ComposeFacts.parse(text: str) -> ComposeFacts fails { MetadataError } {
+    let classes: Map<str, ComposeClassFacts> = Map.new()
+    let n = text.len()
+    let at = 0u64
+    while at < n {
+        let start = at
+        let end = std.bytes.next_line(text, mut at)
+        let line: view str = text[start..end]
+        if line.is_empty() {
+            continue
+        }
+        let fields = std.text.split_views(line.to_owned(), "\t")
+        if (fields.len() == 11 || fields.len() == 10) && fields[0] == "CF" {
+            let owner = fields[1].to_owned()
+            let is_static = parse_compose_bool(fields[2])?
+            let jvm_name = fields[3].to_owned()
+            let jvm_desc = fields[4].to_owned()
+            let kotlin_name = fields[5].to_owned()
+            let real_count = parse_compose_u32(fields[6])?
+            let changed_ints = parse_compose_u32(fields[7])?
+            let default_ints = parse_compose_u32(fields[8])?
+            let default_mask = parse_compose_u64(fields[9])?
+            let param_names = if fields.len() == 11 {
+                split_compose_csv(fields[10])
+            } else {
+                []
+            }
+            let key = compose_member_key(jvm_name, jvm_desc)
+            let fact = ComposeFnFact {
+                is_static,
+                jvm_name,
+                jvm_desc,
+                kotlin_name,
+                real_count,
+                changed_ints,
+                default_ints,
+                default_mask,
+                param_names,
+            }
+            if classes.remove(owner) is .Some(entry) {
+                entry.composables.insert(move key, move fact)
+                classes.insert(move owner, move entry)
+            } else {
+                let composables: Map<str, ComposeFnFact> = Map.new()
+                composables.insert(move key, move fact)
+                classes.insert(move owner, ComposeClassFacts {
+                    composables,
+                    aliases: Map.new(),
+                })
+            }
+        } else if fields.len() == 6 && fields[0] == "KA" {
+            let owner = fields[1].to_owned()
+            let is_static = parse_compose_bool(fields[2])?
+            let jvm_name = fields[3].to_owned()
+            let jvm_desc = fields[4].to_owned()
+            let kotlin_name = fields[5].to_owned()
+            let key = compose_member_key(jvm_name, jvm_desc)
+            let fact = KotlinAliasFact {
+                is_static,
+                jvm_name,
+                jvm_desc,
+                kotlin_name,
+            }
+            if classes.remove(owner) is .Some(entry) {
+                entry.aliases.insert(move key, move fact)
+                classes.insert(move owner, move entry)
+            } else {
+                let aliases: Map<str, KotlinAliasFact> = Map.new()
+                aliases.insert(move key, move fact)
+                classes.insert(move owner, ComposeClassFacts {
+                    composables: Map.new(),
+                    aliases,
+                })
+            }
+        } else {
+            fail MetadataError.Malformed { message: "bad line in nsComposeFacts.tsv" }
+        }
+    }
+    ComposeFacts { classes }
+}
+
+pub fn ComposeFacts.compose_fn(f: ComposeFacts, class_jni: str, jvm_name: str, jvm_desc: str) -> Option<ComposeFnFact> {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => {
+            let key = compose_member_key(jvm_name, jvm_desc)
+            match entry.composables.get_view_str(key) {
+                .Some(fact) => .Some(fact.clone_fact()),
+                .None => .None,
+            }
+        }
+        .None => .None,
+    }
+}
+
+pub fn ComposeFacts.kotlin_alias(f: ComposeFacts, class_jni: str, jvm_name: str, jvm_desc: str) -> Option<KotlinAliasFact> {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => {
+            let key = compose_member_key(jvm_name, jvm_desc)
+            match entry.aliases.get_view_str(key) {
+                .Some(fact) => .Some(fact.clone_fact()),
+                .None => .None,
+            }
+        }
+        .None => .None,
+    }
+}

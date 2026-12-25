@@ -447,3 +447,24 @@ test "generate gates API members above min_sdk and clamps above 36" {
         assert out33.dispatch_blood.contains("pub fn Act.super_on_create(this: android.app.Activity, a0: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError }")
     }
 }
+
+test "pascal_from_snake and kotlin alias emission" {
+    assert pascal_from_snake("text") == "Text"
+    assert pascal_from_snake("material_theme") == "MaterialTheme"
+    assert pascal_from_snake("text_annotated_string") == "TextAnnotatedString"
+
+    provide { std.sys.SystemFs } {
+        let base_meta = load_fixture()?
+        let tsv = "KA\tandroid/widget/TextView\t0\tsetText\t(Ljava/lang/CharSequence;)V\tsetLabel\n"
+        let cf = ns.android.metadata.ComposeFacts.parse(tsv)?
+        let meta = ns.android.metadata.Metadata.with_compose_facts(move base_meta, move cf)
+
+        let scan = SourceScan.new()
+        scan.add_source("namespace t\npub fn f(tv: android.widget.TextView) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { tv.set_label(\"hi\")? }\n")?
+        scan.finalize()?
+
+        let out = generate(meta, [], scan, 28u32)?
+        assert out.bindings_blood.contains("pub fn TextView.set_label(obj: TextView, a0: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n    TextView.set_text(obj, a0)?\n}")
+    }
+}
+

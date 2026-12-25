@@ -91,11 +91,31 @@ pub fn snake_case(name: str) -> str {
     out.to_str() ?? ""
 }
 
+/// Converts a snake_case identifier into PascalCase (e.g. `material_theme` -> `MaterialTheme`).
+pub fn pascal_from_snake(name: str) -> str {
+    let bytes = std.bytes.of_str(name)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let cap_next = true
+    for b in bytes {
+        if b == '_' {
+            cap_next = true
+        } else if cap_next && is_ascii_lower(b) {
+            out.push_byte(b - 32u8)
+            cap_next = false
+        } else {
+            out.push_byte(b)
+            cap_next = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
 /// The Blood method name for a Java method before overload disambiguation.
 pub fn method_name(java: str) -> str {
     match java {
         "<init>" => "new",
         "clone" => "java_clone",
+        "copy" => "java_copy",
         "default" => "java_default",
         "from_raw" => "java_from_raw",
         "as_raw" => "java_as_raw",

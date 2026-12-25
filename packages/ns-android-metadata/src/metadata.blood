@@ -115,6 +115,7 @@ pub struct Metadata {
     pub sig_bytes: u64,
     pub parents: Vec<u32>,
     pub facts: Option<ClassFacts>,
+    pub compose_facts: Option<ComposeFacts>,
 }
 
 @derive(Copy)
@@ -287,18 +288,42 @@ fn cursor_field(m: Metadata, mut at: u64) -> RawField fails { MetadataError } {
     RawField { name_offset, value_type, has_declaring, declaring, is_final: (flags & 1) != 0 }
 }
 
-fn skip_property(m: Metadata, mut at: u64) fails { MetadataError } {
+fn read_property_methods(m: Metadata, mut at: u64, mut out: Vec<RawMethod>) fails { MetadataError } {
     let _ = cursor_name(m, mut at)?
     let flags = cursor_uint(m, mut at, 1)?
     if (flags & 1) != 0 {
-        let _ = cursor_method(m, mut at, false)?
+        out.push(cursor_method(m, mut at, false)?)
     }
     if (flags & 2) != 0 {
-        let _ = cursor_method(m, mut at, false)?
+        out.push(cursor_method(m, mut at, false)?)
     }
 }
 
-fn try_members(m: Metadata, id: u32) -> RawMembers fails { MetadataError } {
+fn class_sections_byte(m: Metadata, id: u32) -> u8 {
+    let voff = value_offset(m, id)
+    if voff == 0 || voff >= ARRAY_OFFSET {
+        return 0u8
+    }
+    let at = voff.to_u64() + 1 + m.id_bytes
+    if at >= m.values.len() { 0u8 } else { m.values[at] }
+}
+
+fn resolve_populated_sibling(m: Metadata, id: u32) -> u32 {
+    if class_sections_byte(m, id) != 0u8 {
+        return id
+    }
+    let my_name = node_name(m, id)
+    if parent_of(m, id) is .Some(parent) {
+        for sib in children_of(m, parent) {
+            if sib != id && is_class(m, sib) && class_sections_byte(m, sib) != 0u8 && node_name(m, sib) == my_name {
+                return sib
+            }
+        }
+    }
+    id
+}
+
+fn try_members_raw(m: Metadata, id: u32) -> RawMembers fails { MetadataError } {
     let at = value_offset(m, id).to_u64()
     let _ = cursor_uint(m, mut at, 1)?
     let base = cursor_id(m, mut at)?
@@ -330,7 +355,7 @@ fn try_members(m: Metadata, id: u32) -> RawMembers fails { MetadataError } {
     if (sections & SEC_PROPERTIES) != 0 {
         let count = cursor_uint(m, mut at, 2)?
         for _ in 0..count {
-            skip_property(m, mut at)?
+            read_property_methods(m, mut at, mut instance_methods)?
         }
     }
 
@@ -357,6 +382,11 @@ fn try_members(m: Metadata, id: u32) -> RawMembers fails { MetadataError } {
         static_methods,
         static_fields,
     }
+}
+
+fn try_members(m: Metadata, id: u32) -> RawMembers fails { MetadataError } {
+    let target = resolve_populated_sibling(m, id)
+    try_members_raw(m, target)?
 }
 
 fn link_parents(mut m: Metadata) fails { MetadataError } {
@@ -469,6 +499,7 @@ pub fn Metadata.parse(move nodes: Vec<u8>, move strings: Vec<u8>, move values: V
         sig_bytes,
         parents,
         facts: .None,
+        compose_facts: .None,
     }
     link_parents(mut m)?
     validate_metadata(m)?
@@ -477,6 +508,10 @@ pub fn Metadata.parse(move nodes: Vec<u8>, move strings: Vec<u8>, move values: V
 
 pub fn Metadata.with_facts(move m: Metadata, move facts: ClassFacts) -> Metadata {
     Metadata { facts: .Some(move facts), ..m }
+}
+
+pub fn Metadata.with_compose_facts(move m: Metadata, move compose_facts: ComposeFacts) -> Metadata {
+    Metadata { compose_facts: .Some(move compose_facts), ..m }
 }
 
 fn read_file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { MetadataError } {
@@ -514,7 +549,29 @@ pub fn Metadata.load_dir(dir: str) -> Metadata needs { std.sys.Fs } fails { Meta
             }
         }
         let facts = ClassFacts.parse(text)?
-        Metadata.with_facts(move m, move facts)
+        m = Metadata.with_facts(move m, move facts)
+    }
+    let compose_path = std.path.join(dir, "nsComposeFacts.tsv")
+    let compose_exists = try {
+        std.sys.Fs.exists(compose_path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail MetadataError.Io { path: compose_path.clone(), message: "cannot stat file" }
+        }
+    }
+    if compose_exists {
+        let text = try {
+            std.sys.Fs.read_text(compose_path)?
+        } catch {
+            std.sys.IoError { .. } => {
+                fail MetadataError.Io { path: compose_path.clone(), message: "cannot read file" }
+            }
+            std.Malformed { .. } => {
+                fail MetadataError.Malformed { message: "nsComposeFacts.tsv is not valid UTF-8" }
+            }
+        }
+        let compose = ComposeFacts.parse(text)?
+        Metadata.with_compose_facts(move m, move compose)
     } else {
         m
     }
@@ -839,6 +896,20 @@ pub fn Metadata.field_since(m: Metadata, class_id: u32, field_name: str) -> u32 
     match m.facts {
         .Some(facts) => facts.field_since(m.class_jni_name(class_id), field_name),
         .None => 1u32,
+    }
+}
+
+pub fn Metadata.compose_fn(m: Metadata, class_id: u32, jvm_name: str, jvm_desc: str) -> Option<ComposeFnFact> {
+    match m.compose_facts {
+        .Some(cf) => cf.compose_fn(m.class_jni_name(class_id), jvm_name, jvm_desc),
+        .None => .None,
+    }
+}
+
+pub fn Metadata.kotlin_alias(m: Metadata, class_id: u32, jvm_name: str, jvm_desc: str) -> Option<KotlinAliasFact> {
+    match m.compose_facts {
+        .Some(cf) => cf.kotlin_alias(m.class_jni_name(class_id), jvm_name, jvm_desc),
+        .None => .None,
     }
 }
 
