@@ -1,5 +1,369 @@
 namespace hello_blood
 
+// ---------------------------------------------------------------------------
+// Pure-Blood helpers: deterministic PRNG, color palettes, DP scaling, labels
+// ---------------------------------------------------------------------------
+
+/// Formats the tap counter label shown in the activity.
+pub fn format_tap_label(taps: u32) -> str {
+    "Taps counted in Blood: $taps"
+}
+
+pub fn format_energy_label(pct: i32) -> str {
+    "Burst Energy: $pct%"
+}
+
+pub fn dp_i32(density: f32, dp: f32) -> i32 {
+    (dp * density + 0.5f32).to_i32()
+}
+
+pub fn dp_f32(density: f32, dp: f32) -> f32 {
+    dp * density
+}
+
+/// Fast xorshift32 PRNG for native ARM64 particle bursts (zero FFI).
+pub fn xorshift32(state: u32) -> u32 {
+    let x = if state == 0u32 { 0x6D2B79F5u32 } else { state }
+    x = x ^ (x << 13u32)
+    x = x ^ (x >> 17u32)
+    x = x ^ (x << 5u32)
+    x
+}
+
+/// Converts a xorshift32 output into a uniform float in [0.0, 1.0).
+pub fn rand_unit(state: u32) -> f32 {
+    (state & 0xFFFFu32).to_f32() / 65536.0f32
+}
+
+/// Packs ARGB bytes into an Android 32-bit signed int color.
+pub fn argb_i32(a: u32, r: u32, g: u32, b: u32) -> i32 {
+    let u = ((a & 0xFFu32) << 24u32)
+        | ((r & 0xFFu32) << 16u32)
+        | ((g & 0xFFu32) << 8u32)
+        | (b & 0xFFu32)
+    u.to_i32()
+}
+
+pub fn argb_with_alpha(rgb_u32: u32, alpha: u32) -> i32 {
+    (((alpha & 0xFFu32) << 24u32) | (rgb_u32 & 0x00FFFFFFu32)).to_i32()
+}
+
+/// Returns a 24-bit RGB color for palette (0=Neon, 1=Ember, 2=Aurora) and slot (0..3).
+pub fn palette_rgb(palette: i64, slot: i32) -> u32 {
+    let s = slot & 3i32
+    if palette == 1i64 {
+        // Ember: Amber, Orange, Rose, Gold
+        if s == 0i32 { 0xFB923Cu32 }
+        else if s == 1i32 { 0xF43F5Eu32 }
+        else if s == 2i32 { 0xFACC15u32 }
+        else { 0xFB7185u32 }
+    } else if palette == 2i64 {
+        // Aurora: Emerald, Teal, Sky, Lime
+        if s == 0i32 { 0x34D399u32 }
+        else if s == 1i32 { 0x2DD4BFu32 }
+        else if s == 2i32 { 0x38BDF8u32 }
+        else { 0xA3E635u32 }
+    } else {
+        // Neon: Cyan, Violet, Pink, Indigo
+        if s == 0i32 { 0x38BDF8u32 }
+        else if s == 1i32 { 0xA78BFAu32 }
+        else if s == 2i32 { 0xF472B6u32 }
+        else { 0x818CF8u32 }
+    }
+}
+
+pub fn palette_accent_i32(palette: i64) -> i32 {
+    if palette == 1i64 {
+        argb_i32(255u32, 225u32, 29u32, 72u32)
+    } else if palette == 2i64 {
+        argb_i32(255u32, 5u32, 150u32, 105u32)
+    } else {
+        argb_i32(255u32, 76u32, 29u32, 149u32)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native ARM64 Particle & Shockwave Physics Types
+// ---------------------------------------------------------------------------
+
+pub struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub radius: f32,
+    pub life: f32,
+    pub color_slot: i32,
+}
+
+pub struct Ripple {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub max_radius: f32,
+    pub alpha: f32,
+    pub color_slot: i32,
+}
+
+// Control slots inside a single java.util.concurrent.atomic.AtomicIntegerArray
+// pinned once in MainActivity.on_create (Copy + Discard safe across @java.extend structs).
+const CTRL_GRAVITY: i32 = 0i32
+const CTRL_PALETTE: i32 = 1i32
+const CTRL_ENERGY: i32 = 2i32
+const CTRL_BURST_SEQ: i32 = 3i32
+const CTRL_CLEAR_SEQ: i32 = 4i32
+
+priv fn ctrl_get(ctrl_raw: u64, slot: i32) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    java.util.concurrent.atomic.AtomicIntegerArray.from_raw(ctrl_raw).get(slot)?
+}
+
+priv fn ctrl_set(ctrl_raw: u64, slot: i32, val: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    java.util.concurrent.atomic.AtomicIntegerArray.from_raw(ctrl_raw).set(slot, val)?
+}
+
+priv fn ctrl_inc(ctrl_raw: u64, slot: i32) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    java.util.concurrent.atomic.AtomicIntegerArray.from_raw(ctrl_raw).increment_and_get(slot)?
+}
+
+// ---------------------------------------------------------------------------
+// Custom android.view.View Subclass: 60/90Hz Interactive Particle Physics Canvas
+// ---------------------------------------------------------------------------
+
+@java.extend("android.view.View")
+@java.override(on_draw: "never", on_touch_event: "never")
+pub struct PhysicsView {
+    pub density: f32,
+    pub paint_fill: ns.android.runtime.GlobalRef,
+    pub paint_stroke: ns.android.runtime.GlobalRef,
+    pub particles: Vec<Particle>,
+    pub ripples: Vec<Ripple>,
+    pub rng: u32,
+    pub seeded: bool,
+    pub last_burst_seq: i32,
+    pub last_clear_seq: i32,
+    pub ctrl_raw: u64,
+}
+
+priv fn spawn_burst(mut pv: PhysicsView, cx: f32, cy: f32, count: i32, power_scale: f32) {
+    let max_particles = 110u64
+    let i = 0i32
+    while i < count {
+        if pv.particles.len() >= max_particles {
+            break
+        }
+        pv.rng = xorshift32(pv.rng)
+        let u1 = rand_unit(pv.rng)
+        pv.rng = xorshift32(pv.rng)
+        let u2 = rand_unit(pv.rng)
+        pv.rng = xorshift32(pv.rng)
+        let u3 = rand_unit(pv.rng)
+
+        // Spread velocity smoothly across 360 degrees without trig FFI
+        let dx = (u1 * 2.0f32) - 1.0f32
+        let dy = (u2 * 2.0f32) - 1.0f32
+        let speed = (3.5f32 + u3 * 8.5f32) * power_scale * pv.density
+        let rad = (3.0f32 + u3 * 5.0f32) * pv.density
+
+        pv.particles.push(Particle {
+            x: cx,
+            y: cy,
+            vx: dx * speed,
+            vy: dy * speed - (1.8f32 * pv.density * power_scale),
+            radius: rad,
+            life: 1.0f32,
+            color_slot: i & 3i32,
+        })
+        i = i + 1i32
+    }
+
+    if pv.ripples.len() < 12u64 {
+        pv.rng = xorshift32(pv.rng)
+        pv.ripples.push(Ripple {
+            x: cx,
+            y: cy,
+            radius: 10.0f32 * pv.density,
+            max_radius: (78.0f32 + 44.0f32 * power_scale) * pv.density,
+            alpha: 1.0f32,
+            color_slot: (pv.rng & 3u32).to_i32(),
+        })
+    }
+}
+
+pub fn PhysicsView.on_touch_event(
+    mut pv: PhysicsView,
+    this: android.view_.View,
+    event: android.view_.MotionEvent,
+) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let action = event.get_action_masked()?
+    let down = android.view_.MotionEvent.ACTION_DOWN()?
+    let mv = android.view_.MotionEvent.ACTION_MOVE()?
+    if action == down {
+        let parent = this.get_parent()?
+        if !parent.is_null() {
+            parent.request_disallow_intercept_touch_event(true)?
+        }
+        let x = event.get_x()?
+        let y = event.get_y()?
+        let pct = ctrl_get(pv.ctrl_raw, CTRL_ENERGY)?
+        let scale = 0.45f32 + (pct.to_f32() / 100.0f32) * 1.15f32
+        spawn_burst(mut pv, x, y, 22i32, scale)
+        this.post_invalidate_on_animation()?
+        true
+    } else if action == mv {
+        let x = event.get_x()?
+        let y = event.get_y()?
+        let pct = ctrl_get(pv.ctrl_raw, CTRL_ENERGY)?
+        let scale = 0.35f32 + (pct.to_f32() / 100.0f32) * 0.85f32
+        spawn_burst(mut pv, x, y, 6i32, scale)
+        this.post_invalidate_on_animation()?
+        true
+    } else {
+        true
+    }
+}
+
+pub fn PhysicsView.on_draw(
+    mut pv: PhysicsView,
+    this: android.view_.View,
+    canvas: android.graphics.Canvas,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let w = this.get_width()?.to_f32()
+    let h = this.get_height()?.to_f32()
+    if w <= 2.0f32 || h <= 2.0f32 {
+        return
+    }
+
+    let palette = ctrl_get(pv.ctrl_raw, CTRL_PALETTE)?.to_i64()
+    let gravity_on = ctrl_get(pv.ctrl_raw, CTRL_GRAVITY)? != 0i32
+    let energy_pct = ctrl_get(pv.ctrl_raw, CTRL_ENERGY)?
+    let power_scale = 0.45f32 + (energy_pct.to_f32() / 100.0f32) * 1.15f32
+
+    // Handle Clear button requests
+    let clear_seq = ctrl_get(pv.ctrl_raw, CTRL_CLEAR_SEQ)?
+    if clear_seq != pv.last_clear_seq {
+        pv.last_clear_seq = clear_seq
+        pv.particles = []
+        pv.ripples = []
+    }
+
+    // Seed an eye-catching burst on first frame, and honor "Fire Burst" button taps
+    let burst_seq = ctrl_get(pv.ctrl_raw, CTRL_BURST_SEQ)?
+    if !pv.seeded {
+        pv.seeded = true
+        spawn_burst(mut pv, w * 0.35f32, h * 0.46f32, 26i32, 1.0f32)
+        spawn_burst(mut pv, w * 0.68f32, h * 0.54f32, 26i32, 1.0f32)
+    } else if burst_seq != pv.last_burst_seq {
+        pv.last_burst_seq = burst_seq
+        spawn_burst(mut pv, w * 0.5f32, h * 0.5f32, 34i32, power_scale * 1.15f32)
+    }
+
+    let fill = android.graphics.Paint.from_raw(pv.paint_fill.raw)
+    let stroke = android.graphics.Paint.from_raw(pv.paint_stroke.raw)
+
+    // Subtle dark-slate background grid
+    stroke.set_color(argb_i32(28u32, 148u32, 163u32, 184u32))?
+    stroke.set_stroke_width(1.0f32 * pv.density)?
+    let step = 44.0f32 * pv.density
+    let gx = step
+    while gx < w {
+        canvas.draw_line(gx, 0.0f32, gx, h, stroke)?
+        gx = gx + step
+    }
+    let gy = step
+    while gy < h {
+        canvas.draw_line(0.0f32, gy, w, gy, stroke)?
+        gy = gy + step
+    }
+
+    // Step & draw expanding neon shockwave rings
+    let next_ripples: Vec<Ripple> = []
+    stroke.set_stroke_width(2.5f32 * pv.density)?
+    for r in pv.ripples {
+        let nr = r.radius + (4.2f32 * pv.density)
+        let na = r.alpha - 0.035f32
+        if na > 0.02f32 && nr < r.max_radius {
+            let rgb = palette_rgb(palette, r.color_slot)
+            let alpha_u = (na * 220.0f32).to_u32()
+            stroke.set_color(argb_with_alpha(rgb, alpha_u))?
+            canvas.draw_circle(r.x, r.y, nr, stroke)?
+            next_ripples.push(Ripple {
+                x: r.x,
+                y: r.y,
+                radius: nr,
+                max_radius: r.max_radius,
+                alpha: na,
+                color_slot: r.color_slot,
+            })
+        }
+    }
+    pv.ripples = move next_ripples
+
+    // Step & draw glowing ARM64 physics particles with wall bounce + drag
+    let grav = if gravity_on { 0.34f32 * pv.density } else { 0.0f32 }
+    let drag = if gravity_on { 0.985f32 } else { 0.994f32 }
+    let decay = if gravity_on { 0.014f32 } else { 0.010f32 }
+    let next_particles: Vec<Particle> = []
+
+    for p in pv.particles {
+        let nvx = p.vx * drag
+        let nvy = (p.vy + grav) * drag
+        let nx = p.x + nvx
+        let ny = p.y + nvy
+
+        // Elastic wall bounce
+        if nx < p.radius {
+            nx = p.radius
+            nvx = -nvx * 0.78f32
+        } else if nx > (w - p.radius) {
+            nx = w - p.radius
+            nvx = -nvx * 0.78f32
+        }
+        if ny < p.radius {
+            ny = p.radius
+            nvy = -nvy * 0.78f32
+        } else if ny > (h - p.radius) {
+            ny = h - p.radius
+            nvy = -nvy * 0.72f32
+        }
+
+        let nlife = p.life - decay
+        if nlife > 0.03f32 {
+            let rgb = palette_rgb(palette, p.color_slot)
+            let glow_a = (nlife * 75.0f32).to_u32()
+            let core_a = (nlife * 245.0f32).to_u32()
+            let r_draw = p.radius * (0.45f32 + 0.55f32 * nlife)
+
+            // Soft outer halo + crisp bright core
+            fill.set_color(argb_with_alpha(rgb, glow_a))?
+            canvas.draw_circle(nx, ny, r_draw * 2.1f32, fill)?
+            fill.set_color(argb_with_alpha(rgb, core_a))?
+            canvas.draw_circle(nx, ny, r_draw, fill)?
+            fill.set_color(argb_i32((nlife * 210.0f32).to_u32(), 255u32, 255u32, 255u32))?
+            canvas.draw_circle(nx, ny, r_draw * 0.42f32, fill)?
+
+            next_particles.push(Particle {
+                x: nx,
+                y: ny,
+                vx: nvx,
+                vy: nvy,
+                radius: p.radius,
+                life: nlife,
+                color_slot: p.color_slot,
+            })
+        }
+    }
+    pv.particles = move next_particles
+
+    // Keep animating smoothly on VSync while particles or shockwaves are active
+    if !pv.particles.is_empty() || !pv.ripples.is_empty() {
+        this.post_invalidate_on_animation()?
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Activity UI Assembly (Pure Blood + Material 3 Android Views)
+// ---------------------------------------------------------------------------
+
 @java.extend("android.app.Activity")
 @java.override(on_create: "never")
 pub struct MainActivity {}
@@ -8,9 +372,14 @@ pub fn MainActivity.default() -> MainActivity {
     MainActivity {}
 }
 
-/// Formats the tap counter label shown in the activity.
-pub fn format_tap_label(taps: u32) -> str {
-    "Taps counted in Blood: $taps"
+priv fn make_pill_bg(fill_color: i32, stroke_color: i32, radius_px: f32, stroke_px: i32) -> android.graphics.drawable.GradientDrawable needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let d = android.graphics.drawable.GradientDrawable.new()?
+    d.set_color_int(fill_color)?
+    d.set_corner_radius(radius_px)?
+    if stroke_px > 0i32 {
+        d.set_stroke_int_int(stroke_px, stroke_color)?
+    }
+    d
 }
 
 pub fn MainActivity.on_create(
@@ -19,9 +388,15 @@ pub fn MainActivity.on_create(
     state: Option<android.os.Bundle>,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = act
+    let _ = this.request_window_feature(android.view_.Window.FEATURE_NO_TITLE()?)?
     MainActivity.super_on_create(this, state)?
     let ctx = this.as_context()
 
+    let density = ctx.get_resources()?.get_display_metrics()?.field_density()?
+    let match_parent = android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?
+    let wrap = android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?
+
+    // Capability check via Blood's Android API effect
     let api_tag = try {
         provide { android.api.Check33 } {
             let _ = this.get_on_back_invoked_dispatcher()?
@@ -34,31 +409,308 @@ pub fn MainActivity.on_create(
         | ns.android.runtime.JavaError.Exception { .. }
         | ns.android.runtime.JavaError.Message { .. } => "API 28-32"
     }
-    let _ = api_tag
 
-    let label = android.widget.TextView.new(ctx)?
-    label.set_text("Hello from Blood")?
-    label.set_text_size(28.0f32)?
-    label.set_gravity(android.view_.Gravity.CENTER()?)?
+    // Single lock-free AtomicIntegerArray pinned once for the Activity lifetime
+    let ctrl_arr = java.util.concurrent.atomic.AtomicIntegerArray.new_int(5i32)?
+    ctrl_arr.set(CTRL_GRAVITY, 1i32)?
+    ctrl_arr.set(CTRL_PALETTE, 0i32)?
+    ctrl_arr.set(CTRL_ENERGY, 65i32)?
+    ctrl_arr.set(CTRL_BURST_SEQ, 0i32)?
+    ctrl_arr.set(CTRL_CLEAR_SEQ, 0i32)?
+    let ctrl_raw = ns.android.runtime.Jni.new_global_ref(ctrl_arr.as_raw())?.raw
 
-    let button = com.google.android.material.button.MaterialButton.new(ctx)?
-    button.set_text("Tap me")?
-    let listener = CountTaps { label: label.downgrade()?, taps: 0u32 }.into_java()?
-    button.set_on_click_listener(listener)?
+    // Root ScrollView + vertical page LinearLayout
+    let scroll = android.widget.ScrollView.new(ctx)?
+    scroll.set_background_color(argb_i32(255u32, 248u32, 250u32, 252u32))?
+    scroll.set_fill_viewport(true)?
 
-    let root = android.widget.LinearLayout.new(ctx)?
-    root.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
-    root.set_gravity(android.view_.Gravity.CENTER()?)?
-    root.add_view(label.as_view())?
-    let wrap = android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?
-    root.add_view_view_int_int(button.as_view(), wrap, wrap)?
-    this.set_content_view(root.as_view())?
+    let page = android.widget.LinearLayout.new(ctx)?
+    page.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+
+    // 1. Deep-indigo branded header banner (extra top padding for edge-to-edge status bar)
+    let header = android.widget.LinearLayout.new(ctx)?
+    header.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    header.set_background_color(argb_i32(255u32, 30u32, 27u32, 75u32))?
+    header.set_padding(
+        dp_i32(density, 20.0f32),
+        dp_i32(density, 38.0f32),
+        dp_i32(density, 20.0f32),
+        dp_i32(density, 18.0f32),
+    )?
+
+    let title = android.widget.TextView.new(ctx)?
+    title.set_text("Blood x Android Views")?
+    title.set_text_size(22.0f32)?
+    title.set_text_color_int(argb_i32(255u32, 255u32, 255u32, 255u32))?
+    title.set_typeface_typeface_int(android.graphics.Typeface.DEFAULT_BOLD()?, android.graphics.Typeface.BOLD()?)?
+    header.add_view(title.as_view())?
+
+    let subtitle = android.widget.TextView.new(ctx)?
+    subtitle.set_text("Direct ARM64 JNI  |  Custom View  |  Material 3")?
+    subtitle.set_text_size(13.0f32)?
+    subtitle.set_text_color_int(argb_i32(255u32, 199u32, 210u32, 254u32))?
+    subtitle.set_padding(0i32, dp_i32(density, 2.0f32), 0i32, dp_i32(density, 10.0f32))?
+    header.add_view(subtitle.as_view())?
+
+    let badge = android.widget.TextView.new(ctx)?
+    badge.set_text("Blood ARM64  |  $api_tag")?
+    badge.set_text_size(11.5f32)?
+    badge.set_text_color_int(argb_i32(255u32, 224u32, 231u32, 255u32))?
+    badge.set_padding(
+        dp_i32(density, 12.0f32),
+        dp_i32(density, 5.0f32),
+        dp_i32(density, 12.0f32),
+        dp_i32(density, 5.0f32),
+    )?
+    let badge_bg = make_pill_bg(
+        argb_i32(255u32, 49u32, 46u32, 129u32),
+        argb_i32(255u32, 129u32, 140u32, 248u32),
+        dp_f32(density, 999.0f32),
+        dp_i32(density, 1.0f32),
+    )?
+    badge.set_background(badge_bg.as_drawable())?
+    header.add_view_view_int_int(badge.as_view(), wrap, wrap)?
+
+    page.add_view_view_int_int(header.as_view(), match_parent, wrap)?
+
+    // Body container with 16dp margins
+    let body = android.widget.LinearLayout.new(ctx)?
+    body.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    body.set_padding(
+        dp_i32(density, 16.0f32),
+        dp_i32(density, 16.0f32),
+        dp_i32(density, 16.0f32),
+        dp_i32(density, 24.0f32),
+    )?
+
+    // 2. Hero Custom PhysicsView inside a dark-slate rounded MaterialCardView
+    let canvas_card = com.google.android.material.card.MaterialCardView.new(ctx)?
+    canvas_card.set_radius(dp_f32(density, 20.0f32))?
+    canvas_card.set_card_elevation(dp_f32(density, 6.0f32))?
+    canvas_card.set_card_background_color_int(argb_i32(255u32, 15u32, 23u32, 42u32))?
+    canvas_card.set_stroke_width(dp_i32(density, 1.0f32))?
+    canvas_card.set_stroke_color_int(argb_i32(255u32, 51u32, 65u32, 85u32))?
+
+    let paint_fill = android.graphics.Paint.new()?
+    paint_fill.set_anti_alias(true)?
+    paint_fill.set_style(android.graphics.Paint_Style.FILL()?)?
+    let paint_stroke = android.graphics.Paint.new()?
+    paint_stroke.set_anti_alias(true)?
+    paint_stroke.set_style(android.graphics.Paint_Style.STROKE()?)?
+
+    let physics_view = PhysicsView {
+        density,
+        paint_fill: ns.android.runtime.Jni.new_global_ref(paint_fill.as_raw())?,
+        paint_stroke: ns.android.runtime.Jni.new_global_ref(paint_stroke.as_raw())?,
+        particles: [],
+        ripples: [],
+        rng: 0x1337C0DEu32,
+        seeded: false,
+        last_burst_seq: 0i32,
+        last_clear_seq: 0i32,
+        ctrl_raw,
+    }.into_java_context(ctx)?
+
+    let canvas_h = dp_i32(density, 236.0f32)
+    canvas_card.add_view_view_int_int(physics_view, match_parent, canvas_h)?
+    let card_lp = android.widget.LinearLayout_LayoutParams.new_int_int(match_parent, canvas_h)?
+    card_lp.set_margins(0i32, 0i32, 0i32, dp_i32(density, 14.0f32))?
+    body.add_view_view_layout_params(canvas_card.as_view(), card_lp.as_layout_params())?
+
+    // 3. Controls Card: Energy SeekBar + Gravity MaterialSwitch + 3 Palette Pills
+    let ctrl_card = com.google.android.material.card.MaterialCardView.new(ctx)?
+    ctrl_card.set_radius(dp_f32(density, 16.0f32))?
+    ctrl_card.set_card_elevation(dp_f32(density, 2.0f32))?
+    ctrl_card.set_card_background_color_int(argb_i32(255u32, 255u32, 255u32, 255u32))?
+    ctrl_card.set_stroke_width(dp_i32(density, 1.0f32))?
+    ctrl_card.set_stroke_color_int(argb_i32(255u32, 226u32, 232u32, 240u32))?
+
+    let ctrl_col = android.widget.LinearLayout.new(ctx)?
+    ctrl_col.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    ctrl_col.set_padding(
+        dp_i32(density, 16.0f32),
+        dp_i32(density, 14.0f32),
+        dp_i32(density, 16.0f32),
+        dp_i32(density, 14.0f32),
+    )?
+
+    let top_row = android.widget.LinearLayout.new(ctx)?
+    top_row.set_orientation(android.widget.LinearLayout.HORIZONTAL()?)?
+    top_row.set_gravity(android.view_.Gravity.CENTER_VERTICAL()?)?
+
+    let energy_label = android.widget.TextView.new(ctx)?
+    energy_label.set_text(format_energy_label(65i32))?
+    energy_label.set_text_size(14.5f32)?
+    energy_label.set_text_color_int(argb_i32(255u32, 30u32, 41u32, 59u32))?
+    energy_label.set_typeface_typeface_int(android.graphics.Typeface.DEFAULT_BOLD()?, android.graphics.Typeface.BOLD()?)?
+    let weight1 = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, wrap, 1.0f32)?
+    top_row.add_view_view_layout_params(energy_label.as_view(), weight1.as_layout_params())?
+
+    let grav_switch = com.google.android.material.materialswitch.MaterialSwitch.new(ctx)?
+    grav_switch.set_text("Gravity  ")?
+    grav_switch.set_checked(true)?
+    grav_switch.set_on_checked_change_listener(
+        ToggleGravity {
+            ctrl_raw,
+            canvas_ref: physics_view.downgrade()?,
+        }.into_java()?,
+    )?
+    top_row.add_view_view_int_int(grav_switch.as_view(), wrap, wrap)?
+    ctrl_col.add_view_view_int_int(top_row.as_view(), match_parent, wrap)?
+
+    let seek = android.widget.SeekBar.new(ctx)?
+    seek.set_max(100i32)?
+    seek.set_progress(65i32)?
+    seek.set_padding(
+        dp_i32(density, 4.0f32),
+        dp_i32(density, 10.0f32),
+        dp_i32(density, 4.0f32),
+        dp_i32(density, 12.0f32),
+    )?
+    seek.set_on_seek_bar_change_listener(
+        OnEnergySlide {
+            ctrl_raw,
+            label_ref: energy_label.downgrade()?,
+        }.into_java()?,
+    )?
+    ctrl_col.add_view_view_int_int(seek.as_view(), match_parent, wrap)?
+
+    // 3 Material 3 palette buttons: Neon / Ember / Aurora
+    let pal_row = android.widget.LinearLayout.new(ctx)?
+    pal_row.set_orientation(android.widget.LinearLayout.HORIZONTAL()?)?
+
+    let burst_btn = com.google.android.material.button.MaterialButton.new(ctx)?
+
+    let neon_btn = com.google.android.material.button.MaterialButton.new(ctx)?
+    neon_btn.set_text("Neon")?
+    neon_btn.set_background_tint_list(android.content.res.ColorStateList.value_of(palette_accent_i32(0i64))?)?
+    neon_btn.set_on_click_listener(
+        PickPalette {
+            target: 0i32,
+            ctrl_raw,
+            canvas_ref: physics_view.downgrade()?,
+            accent_btn_ref: burst_btn.downgrade()?,
+        }.into_java()?,
+    )?
+    let p_lp0 = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, wrap, 1.0f32)?
+    p_lp0.set_margins(0i32, 0i32, dp_i32(density, 6.0f32), 0i32)?
+    pal_row.add_view_view_layout_params(neon_btn.as_view(), p_lp0.as_layout_params())?
+
+    let ember_btn = com.google.android.material.button.MaterialButton.new(ctx)?
+    ember_btn.set_text("Ember")?
+    ember_btn.set_background_tint_list(android.content.res.ColorStateList.value_of(palette_accent_i32(1i64))?)?
+    ember_btn.set_on_click_listener(
+        PickPalette {
+            target: 1i32,
+            ctrl_raw,
+            canvas_ref: physics_view.downgrade()?,
+            accent_btn_ref: burst_btn.downgrade()?,
+        }.into_java()?,
+    )?
+    let p_lp1 = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, wrap, 1.0f32)?
+    p_lp1.set_margins(0i32, 0i32, dp_i32(density, 6.0f32), 0i32)?
+    pal_row.add_view_view_layout_params(ember_btn.as_view(), p_lp1.as_layout_params())?
+
+    let aurora_btn = com.google.android.material.button.MaterialButton.new(ctx)?
+    aurora_btn.set_text("Aurora")?
+    aurora_btn.set_background_tint_list(android.content.res.ColorStateList.value_of(palette_accent_i32(2i64))?)?
+    aurora_btn.set_on_click_listener(
+        PickPalette {
+            target: 2i32,
+            ctrl_raw,
+            canvas_ref: physics_view.downgrade()?,
+            accent_btn_ref: burst_btn.downgrade()?,
+        }.into_java()?,
+    )?
+    let p_lp2 = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, wrap, 1.0f32)?
+    pal_row.add_view_view_layout_params(aurora_btn.as_view(), p_lp2.as_layout_params())?
+
+    ctrl_col.add_view_view_int_int(pal_row.as_view(), match_parent, wrap)?
+    ctrl_card.add_view_view_int_int(ctrl_col.as_view(), match_parent, wrap)?
+
+    let ctrl_lp = android.widget.LinearLayout_LayoutParams.new_int_int(match_parent, wrap)?
+    ctrl_lp.set_margins(0i32, 0i32, 0i32, dp_i32(density, 14.0f32))?
+    body.add_view_view_layout_params(ctrl_card.as_view(), ctrl_lp.as_layout_params())?
+
+    // 4. Interactive Counter + Burst Action Card
+    let action_card = com.google.android.material.card.MaterialCardView.new(ctx)?
+    action_card.set_radius(dp_f32(density, 18.0f32))?
+    action_card.set_card_elevation(dp_f32(density, 2.0f32))?
+    action_card.set_card_background_color_int(argb_i32(255u32, 237u32, 233u32, 254u32))?
+    action_card.set_stroke_width(dp_i32(density, 1.0f32))?
+    action_card.set_stroke_color_int(argb_i32(255u32, 196u32, 181u32, 253u32))?
+
+    let act_col = android.widget.LinearLayout.new(ctx)?
+    act_col.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    act_col.set_padding(
+        dp_i32(density, 18.0f32),
+        dp_i32(density, 16.0f32),
+        dp_i32(density, 18.0f32),
+        dp_i32(density, 16.0f32),
+    )?
+
+    let counter_label = android.widget.TextView.new(ctx)?
+    counter_label.set_text(format_tap_label(0u32))?
+    counter_label.set_text_size(17.5f32)?
+    counter_label.set_text_color_int(argb_i32(255u32, 46u32, 16u32, 101u32))?
+    counter_label.set_typeface_typeface_int(android.graphics.Typeface.DEFAULT_BOLD()?, android.graphics.Typeface.BOLD()?)?
+    act_col.add_view(counter_label.as_view())?
+
+    let hint = android.widget.TextView.new(ctx)?
+    hint.set_text("Drag your finger on the canvas above or fire a supernova burst from native ARM64 Blood.")?
+    hint.set_text_size(13.0f32)?
+    hint.set_text_color_int(argb_i32(255u32, 76u32, 29u32, 149u32))?
+    hint.set_padding(0i32, dp_i32(density, 4.0f32), 0i32, dp_i32(density, 14.0f32))?
+    act_col.add_view(hint.as_view())?
+
+    let btn_row = android.widget.LinearLayout.new(ctx)?
+    btn_row.set_orientation(android.widget.LinearLayout.HORIZONTAL()?)?
+
+    burst_btn.set_text("Fire Burst")?
+    burst_btn.set_background_tint_list(android.content.res.ColorStateList.value_of(palette_accent_i32(0i64))?)?
+    burst_btn.set_on_click_listener(
+        CountTaps {
+            label: counter_label.downgrade()?,
+            canvas_ref: physics_view.downgrade()?,
+            ctrl_raw,
+            taps: 0u32,
+        }.into_java()?,
+    )?
+    let b_lp0 = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, wrap, 2.0f32)?
+    b_lp0.set_margins(0i32, 0i32, dp_i32(density, 8.0f32), 0i32)?
+    btn_row.add_view_view_layout_params(burst_btn.as_view(), b_lp0.as_layout_params())?
+
+    let clear_btn = com.google.android.material.button.MaterialButton.new(ctx)?
+    clear_btn.set_text("Clear")?
+    clear_btn.set_background_tint_list(android.content.res.ColorStateList.value_of(argb_i32(255u32, 71u32, 85u32, 105u32))?)?
+    clear_btn.set_on_click_listener(
+        ClearCanvas {
+            ctrl_raw,
+            canvas_ref: physics_view.downgrade()?,
+        }.into_java()?,
+    )?
+    let b_lp1 = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, wrap, 1.0f32)?
+    btn_row.add_view_view_layout_params(clear_btn.as_view(), b_lp1.as_layout_params())?
+
+    act_col.add_view_view_int_int(btn_row.as_view(), match_parent, wrap)?
+    action_card.add_view_view_int_int(act_col.as_view(), match_parent, wrap)?
+    body.add_view_view_int_int(action_card.as_view(), match_parent, wrap)?
+
+    page.add_view_view_int_int(body.as_view(), match_parent, wrap)?
+    scroll.add_view_view_int_int(page.as_view(), match_parent, wrap)?
+    this.set_content_view(scroll.as_view())?
 }
+
+// ---------------------------------------------------------------------------
+// Interactive Listeners (direct unboxed JNI callbacks -> Blood)
+// ---------------------------------------------------------------------------
 
 @java.extend("android.view.View.OnClickListener")
 @java.override(on_click)
 pub struct CountTaps {
     pub label: ns.android.runtime.WeakRef,
+    pub canvas_ref: ns.android.runtime.WeakRef,
+    pub ctrl_raw: u64,
     pub taps: u32,
 }
 
@@ -67,19 +719,134 @@ pub fn CountTaps.on_click(
     button: android.view_.View,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     counter.taps += 1u32
+    let _ = ctrl_inc(counter.ctrl_raw, CTRL_BURST_SEQ)?
     if counter.label.upgrade()? is .Some(raw) {
-        let label = android.widget.TextView.from_raw(raw)
-        label.set_text(format_tap_label(counter.taps))?
+        android.widget.TextView.from_raw(raw).set_text(format_tap_label(counter.taps))?
+    }
+    if counter.canvas_ref.upgrade()? is .Some(craw) {
+        android.view_.View.from_raw(craw).post_invalidate_on_animation()?
     }
     let length = com.google.android.material.snackbar.BaseTransientBottomBar.LENGTH_SHORT()?
     com.google.android.material.snackbar.Snackbar.make(
         button,
-        "A Material Snackbar, from Blood",
+        "ARM64 supernova burst #${counter.taps} fired from Blood",
         length,
     )?.show()?
 }
 
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
+pub struct ClearCanvas {
+    pub ctrl_raw: u64,
+    pub canvas_ref: ns.android.runtime.WeakRef,
+}
+
+pub fn ClearCanvas.on_click(
+    me: ClearCanvas,
+    _button: android.view_.View,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = ctrl_inc(me.ctrl_raw, CTRL_CLEAR_SEQ)?
+    if me.canvas_ref.upgrade()? is .Some(craw) {
+        android.view_.View.from_raw(craw).post_invalidate_on_animation()?
+    }
+}
+
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
+pub struct PickPalette {
+    pub target: i32,
+    pub ctrl_raw: u64,
+    pub canvas_ref: ns.android.runtime.WeakRef,
+    pub accent_btn_ref: ns.android.runtime.WeakRef,
+}
+
+pub fn PickPalette.on_click(
+    me: PickPalette,
+    _button: android.view_.View,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ctrl_set(me.ctrl_raw, CTRL_PALETTE, me.target)?
+    let _ = ctrl_inc(me.ctrl_raw, CTRL_BURST_SEQ)?
+    if me.accent_btn_ref.upgrade()? is .Some(braw) {
+        let tint = android.content.res.ColorStateList.value_of(palette_accent_i32(me.target.to_i64()))?
+        com.google.android.material.button.MaterialButton.from_raw(braw).set_background_tint_list(tint)?
+    }
+    if me.canvas_ref.upgrade()? is .Some(craw) {
+        android.view_.View.from_raw(craw).post_invalidate_on_animation()?
+    }
+}
+
+@java.extend("android.widget.CompoundButton.OnCheckedChangeListener")
+@java.override(on_checked_changed)
+pub struct ToggleGravity {
+    pub ctrl_raw: u64,
+    pub canvas_ref: ns.android.runtime.WeakRef,
+}
+
+pub fn ToggleGravity.on_checked_changed(
+    me: ToggleGravity,
+    _btn: android.widget.CompoundButton,
+    checked: bool,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ctrl_set(me.ctrl_raw, CTRL_GRAVITY, if checked { 1i32 } else { 0i32 })?
+    if me.canvas_ref.upgrade()? is .Some(craw) {
+        android.view_.View.from_raw(craw).post_invalidate_on_animation()?
+    }
+}
+
+@java.extend("android.widget.SeekBar.OnSeekBarChangeListener")
+@java.override(on_progress_changed, on_start_tracking_touch, on_stop_tracking_touch)
+pub struct OnEnergySlide {
+    pub ctrl_raw: u64,
+    pub label_ref: ns.android.runtime.WeakRef,
+}
+
+pub fn OnEnergySlide.on_progress_changed(
+    me: OnEnergySlide,
+    _bar: android.widget.SeekBar,
+    progress: i32,
+    _from_user: bool,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ctrl_set(me.ctrl_raw, CTRL_ENERGY, progress)?
+    if me.label_ref.upgrade()? is .Some(lraw) {
+        android.widget.TextView.from_raw(lraw).set_text(format_energy_label(progress))?
+    }
+}
+
+pub fn OnEnergySlide.on_start_tracking_touch(
+    me: OnEnergySlide,
+    _bar: android.widget.SeekBar,
+) {
+    let _ = me
+}
+
+pub fn OnEnergySlide.on_stop_tracking_touch(
+    me: OnEnergySlide,
+    _bar: android.widget.SeekBar,
+) {
+    let _ = me
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests
+// ---------------------------------------------------------------------------
+
 test "format_tap_label includes tap count" {
     assert format_tap_label(1u32) == "Taps counted in Blood: 1"
     assert format_tap_label(42u32) == "Taps counted in Blood: 42"
+}
+
+test "argb_with_alpha and palette colors pack cleanly" {
+    let c = argb_with_alpha(0x38BDF8u32, 0x80u32)
+    assert c.to_u32() == 0x8038BDF8u32
+    assert palette_rgb(0i64, 0i32) == 0x38BDF8u32
+    assert palette_rgb(1i64, 1i32) == 0xF43F5Eu32
+    assert palette_rgb(2i64, 0i32) == 0x34D399u32
+}
+
+test "xorshift32 produces distinct values in [0, 1)" {
+    let a = xorshift32(0x1337C0DEu32)
+    let b = xorshift32(a)
+    assert a != b
+    let u = rand_unit(a)
+    assert u >= 0.0f32 && u < 1.0f32
 }
