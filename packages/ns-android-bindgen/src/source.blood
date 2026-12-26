@@ -1032,6 +1032,17 @@ pub fn SourceScan.finalize(mut scan: SourceScan) fails { BindgenError } {
                 }
                 for j in 0..matched.len() {
                     let ov = matched[j].clone()
+                    if ov.has_this && ov.this_type.contains(".") {
+                        scan.dotted_paths.push(ov.this_type.clone())
+                    }
+                    if ov.ret_type.contains(".") {
+                        scan.dotted_paths.push(ov.ret_type.clone())
+                    }
+                    for p in ov.params {
+                        if p.type_str.contains(".") {
+                            scan.dotted_paths.push(p.type_str.clone())
+                        }
+                    }
                     ov.explicit_java_sig = decl.explicit_java_sig.clone()
                     ov.call_super = decl.call_super
                     scan.extended[idx].overrides.push(move ov)

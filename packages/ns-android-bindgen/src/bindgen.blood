@@ -80,6 +80,7 @@ priv struct ResolvedClass {
     is_interface: bool,
     proxy: str,
     has_no_arg_ctor: bool,
+    has_context_ctor: bool,
     overrides: Vec<ResolvedOverride>,
 }
 
@@ -1559,6 +1560,7 @@ priv fn resolve_extended(
         let is_iface = m.class_is_interface(base_id)
         let ctors: Vec<ns.sbg.Constructor> = []
         let has_no_arg_ctor = false
+        let has_context_ctor = false
         if is_iface {
             ctors.push(ns.sbg.Constructor { signature: "()V" })
             has_no_arg_ctor = true
@@ -1577,6 +1579,8 @@ priv fn resolve_extended(
                 if !bad {
                     if info.jni_signature == "()V" {
                         has_no_arg_ctor = true
+                    } else if info.jni_signature == "(Landroid/content/Context;)V" {
+                        has_context_ctor = true
                     }
                     ctors.push(ns.sbg.Constructor { signature: info.jni_signature.clone() })
                 }
@@ -1628,6 +1632,7 @@ priv fn resolve_extended(
             is_interface: is_iface,
             proxy: move proxy,
             has_no_arg_ctor,
+            has_context_ctor,
             overrides: move r_ovs,
         })
     }
@@ -2393,52 +2398,58 @@ priv fn emit_dispatch(
     out.push("}\n\n")
 
     for rc in resolved {
-        if !rc.has_no_arg_ctor {
-            continue
-        }
-        let cslot = alloc.class_slot(rc.proxy)
-        let mslot = alloc.member_slot()
         let qtype = qual_ext_type(app_ns, rc.spec)
         let base_path = full_blood_path(rc.base_jni)
         let proxy_lit = blood_str_literal(rc.proxy)
-        out.push("pub fn $qtype.into_java(move item: $qtype) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
-        out.push("    let slot = std.sync.Shared.new_mutex(NsInstanceSlot {\n")
-        out.push("        inner: .Some(NsProxyInstance.${rc.spec.blood_type} { value: move item, this_weak: ns.android.runtime.WeakRef { raw: 0u64 } }),\n")
-        out.push("        released: false,\n")
-        out.push("    })\n")
-        out.push("    let handle = match move std.hot.try_box_new_shared_with_key(move slot, NS_INSTANCE_KEY) {\n")
-        out.push("        .Ok(h) => h\n")
-        out.push("        .Err(rejected) => {\n")
-        out.push("            let dead = ns_drain_slot(rejected)\n")
-        out.push("            std.sync.Shared.release_mutex(move rejected)\n")
-        out.push("            if dead is .Some(inst) {\n")
-        out.push("                ns_cleanup_instance(move inst)\n")
-        out.push("            }\n")
-        out.push("            fail ns.android.runtime.JavaError.Message { message: \"failed to allocate proxy handle\" }\n")
-        out.push("        }\n")
-        out.push("    }\n")
-        out.push("    let res: Result<u64, ns.android.runtime.JavaError> = try {\n")
-        out.push("        ns.android.runtime.Jni.set_pending_ptr(handle.to_i64())?\n")
-        out.push("        ns.android.runtime.Jni.new_object(${cslot}u64, ${mslot}u64, $proxy_lit, \"()V\", [])?\n")
-        out.push("    }\n")
-        out.push("    match res {\n")
-        out.push("        .Ok(raw) => $base_path.from_raw(raw)\n")
-        out.push("        .Err(e) => {\n")
-        out.push("            try { ns.android.runtime.Jni.set_pending_ptr(0i64)? } catch { _ => () }\n")
-        out.push("            match move ns_retire_slot(handle) {\n")
-        out.push("                .Some(dead_slot) => {\n")
-        out.push("                    let dead = ns_drain_slot(dead_slot)\n")
-        out.push("                    std.sync.Shared.release_mutex(move dead_slot)\n")
-        out.push("                    if dead is .Some(inst) {\n")
-        out.push("                        ns_cleanup_instance(move inst)\n")
-        out.push("                    }\n")
-        out.push("                }\n")
-        out.push("                .None => ()\n")
-        out.push("            }\n")
-        out.push("            fail e\n")
-        out.push("        }\n")
-        out.push("    }\n")
-        out.push("}\n\n")
+        let ctor_variants: Vec<(str, str, str, str)> = []
+        if rc.has_no_arg_ctor {
+            ctor_variants.push(("into_java", "", "\"()V\"", "[]"))
+        }
+        if rc.has_context_ctor {
+            ctor_variants.push(("into_java_context", ", ctx: android.content.Context", "\"(Landroid/content/Context;)V\"", "[ns.android.runtime.JValue.from_obj(ctx.raw)]"))
+        }
+        for cv in ctor_variants {
+            let cslot = alloc.class_slot(rc.proxy)
+            let mslot = alloc.member_slot()
+            out.push("pub fn $qtype.${cv.0}(move item: $qtype${cv.1}) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let slot = std.sync.Shared.new_mutex(NsInstanceSlot {\n")
+            out.push("        inner: .Some(NsProxyInstance.${rc.spec.blood_type} { value: move item, this_weak: ns.android.runtime.WeakRef { raw: 0u64 } }),\n")
+            out.push("        released: false,\n")
+            out.push("    })\n")
+            out.push("    let handle = match move std.hot.try_box_new_shared_with_key(move slot, NS_INSTANCE_KEY) {\n")
+            out.push("        .Ok(h) => h\n")
+            out.push("        .Err(rejected) => {\n")
+            out.push("            let dead = ns_drain_slot(rejected)\n")
+            out.push("            std.sync.Shared.release_mutex(move rejected)\n")
+            out.push("            if dead is .Some(inst) {\n")
+            out.push("                ns_cleanup_instance(move inst)\n")
+            out.push("            }\n")
+            out.push("            fail ns.android.runtime.JavaError.Message { message: \"failed to allocate proxy handle\" }\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("    let res: Result<u64, ns.android.runtime.JavaError> = try {\n")
+            out.push("        ns.android.runtime.Jni.set_pending_ptr(handle.to_i64())?\n")
+            out.push("        ns.android.runtime.Jni.new_object(${cslot}u64, ${mslot}u64, $proxy_lit, ${cv.2}, ${cv.3})?\n")
+            out.push("    }\n")
+            out.push("    match res {\n")
+            out.push("        .Ok(raw) => $base_path.from_raw(raw)\n")
+            out.push("        .Err(e) => {\n")
+            out.push("            try { ns.android.runtime.Jni.set_pending_ptr(0i64)? } catch { _ => () }\n")
+            out.push("            match move ns_retire_slot(handle) {\n")
+            out.push("                .Some(dead_slot) => {\n")
+            out.push("                    let dead = ns_drain_slot(dead_slot)\n")
+            out.push("                    std.sync.Shared.release_mutex(move dead_slot)\n")
+            out.push("                    if dead is .Some(inst) {\n")
+            out.push("                        ns_cleanup_instance(move inst)\n")
+            out.push("                    }\n")
+            out.push("                }\n")
+            out.push("                .None => ()\n")
+            out.push("            }\n")
+            out.push("            fail e\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("}\n\n")
+        }
     }
 
     for rc in resolved {

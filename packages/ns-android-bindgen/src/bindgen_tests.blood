@@ -323,6 +323,7 @@ test "override resolution disambiguates overloads and handles non-void returns" 
         assert dial.methods.len() == 2
         assert dial.methods[0].native_name == "n0"
         assert dial.methods[1].native_name == "n1"
+        assert out.dispatch_blood.contains("pub fn Dial.into_java_context(move item: Dial, ctx: android.content.Context) -> android.view_.View")
         assert out.dispatch_blood.contains("@export(\"Java_com_tns_gen_android_view_View_1Dial_n0\")\npub fn ns_cb_2_n0(env: u64, cls: u64, ptr: i64, cache_ptr: i64, p_0: u64) -> u8")
         assert out.dispatch_blood.contains("ns.android.runtime.enter_bool(64i32, || -> Result<bool, ns.android.runtime.JavaError>")
         let dial_cb_start = std.text.find(out.dispatch_blood, "pub fn ns_cb_2_n0(")?
@@ -519,4 +520,30 @@ test "java.lambda infers Function0 through Function4 and Compose changed param" 
     assert missing_err
 }
 
+test "java.override collects dotted parameter types for full bindings" {
+    let scan = SourceScan.new()
+    scan.add_source("""
+namespace demo
 
+@java.extend("android.view.View")
+@java.override(on_draw: "never")
+pub struct CanvasView {}
+
+pub fn CanvasView.on_draw(
+    v: CanvasView,
+    this: android.view_.View,
+    canvas: android.graphics.Canvas,
+) {
+    let _ = v
+    let _ = this
+    let _ = canvas
+}
+""")?
+    scan.finalize()?
+    let has_canvas = for d in scan.dotted_paths {
+        if d == "android.graphics.Canvas" { break true }
+    } else {
+        false
+    }
+    assert has_canvas
+}
