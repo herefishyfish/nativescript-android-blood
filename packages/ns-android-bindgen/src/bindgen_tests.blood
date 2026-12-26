@@ -519,4 +519,22 @@ test "java.lambda infers Function0 through Function4 and Compose changed param" 
     assert missing_err
 }
 
+test "java.lambda supports primitive return types for PointerInteropFilter and predicates" {
+    let scan = SourceScan.new()
+    let src = "namespace demo\n"
+    src.push("@java.lambda\npub struct OnTouch {}\n")
+    src.push("pub fn OnTouch.call(me: OnTouch, ev: android.view.MotionEvent) -> bool { true }\n")
+    src.push("@java.lambda\npub struct KeyOf {}\n")
+    src.push("pub fn KeyOf.call(me: KeyOf, idx: i32) -> i32 { idx }\n")
+    scan.add_source(src)?
+    scan.finalize()?
+
+    assert scan.extended.len() == 2
+    assert scan.extended[0].base_java == "kotlin.jvm.functions.Function1"
+    assert scan.extended[0].overrides[0].ret_type == "bool"
+    assert !scan.extended[0].overrides[0].ret_is_option
+    assert scan.extended[1].base_java == "kotlin.jvm.functions.Function1"
+    assert scan.extended[1].overrides[0].ret_type == "i32"
+}
+
 

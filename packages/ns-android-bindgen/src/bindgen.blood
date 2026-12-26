@@ -1872,12 +1872,41 @@ priv fn emit_ret_to_jni(mut out: str, rov: ResolvedOverride, indent: str, mut al
             out.push("${indent}ns.android.runtime.Jni.get_static_field_obj(${ucslot}u64, ${ufslot}u64, \"kotlin/Unit\", \"INSTANCE\", \"Lkotlin/Unit;\")?\n")
             return
         }
-        if simple_blood_type(rov.spec.ret_type) == "str" {
+        let simple = simple_blood_type(rov.spec.ret_type)
+        if simple == "str" {
             if rov.spec.ret_is_option {
                 out.push("${indent}match ret_val { .Some(s) => ns.android.runtime.Jni.new_string(s)?, .None => 0u64 }\n")
             } else {
                 out.push("${indent}ns.android.runtime.Jni.new_string(ret_val)?\n")
             }
+        } else if simple == "bool" {
+            let bcslot = alloc.class_slot("java/lang/Boolean")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Boolean\", \"valueOf\", \"(Z)Ljava/lang/Boolean;\", [ns.android.runtime.JValue.from_bool(ret_val)])?\n")
+        } else if simple == "i32" {
+            let bcslot = alloc.class_slot("java/lang/Integer")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Integer\", \"valueOf\", \"(I)Ljava/lang/Integer;\", [ns.android.runtime.JValue.from_i32(ret_val)])?\n")
+        } else if simple == "i64" {
+            let bcslot = alloc.class_slot("java/lang/Long")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Long\", \"valueOf\", \"(J)Ljava/lang/Long;\", [ns.android.runtime.JValue.from_i64(ret_val)])?\n")
+        } else if simple == "f32" {
+            let bcslot = alloc.class_slot("java/lang/Float")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Float\", \"valueOf\", \"(F)Ljava/lang/Float;\", [ns.android.runtime.JValue.from_f32(ret_val)])?\n")
+        } else if simple == "f64" {
+            let bcslot = alloc.class_slot("java/lang/Double")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Double\", \"valueOf\", \"(D)Ljava/lang/Double;\", [ns.android.runtime.JValue.from_f64(ret_val)])?\n")
+        } else if simple == "i16" {
+            let bcslot = alloc.class_slot("java/lang/Short")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Short\", \"valueOf\", \"(S)Ljava/lang/Short;\", [ns.android.runtime.JValue.from_i16(ret_val)])?\n")
+        } else if simple == "i8" {
+            let bcslot = alloc.class_slot("java/lang/Byte")
+            let bmslot = alloc.member_slot()
+            out.push("${indent}ns.android.runtime.Jni.call_static_obj(${bcslot}u64, ${bmslot}u64, \"java/lang/Byte\", \"valueOf\", \"(B)Ljava/lang/Byte;\", [ns.android.runtime.JValue.from_i8(ret_val)])?\n")
         } else if rov.spec.ret_is_option {
             out.push("${indent}match ret_val { .Some(o) => o.raw, .None => 0u64 }\n")
         } else {
