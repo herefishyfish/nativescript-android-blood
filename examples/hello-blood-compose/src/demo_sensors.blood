@@ -186,31 +186,6 @@ pub fn DemoSensorsBody.call(
     let ctx = android.content.Context.from_raw(me.handles.activity_raw)
     let hw = read_sensor_hw_info(ctx)
 
-    // Smooth draw-phase clock to sample std.hot accelerometer state with zero recompositions
-    let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
-        androidx.compose.animation.core.RememberInfiniteTransitionOpts {
-            label: .Some("sensor_clock"),
-        },
-        composer,
-    )?
-    let lin = androidx.compose.animation.core.EasingKt.get_linear_easing()?
-    let tw = androidx.compose.animation.core.AnimationSpecKt.tween(10000i32, 0i32, lin)?
-    let rep = androidx.compose.animation.core.AnimationSpecKt.infinite_repeatable(
-        tw.as_duration_based_animation_spec(),
-        androidx.compose.animation.core.RepeatMode.Restart()?,
-        0i64,
-    )?
-    let clock_state = androidx.compose.animation.core.InfiniteTransitionKt.animate_float(
-        inf,
-        0.0f32,
-        10.0f32,
-        rep,
-        androidx.compose.animation.core.AnimateFloatOpts {
-            label: .Some("sensor_t"),
-        },
-        composer,
-    )?
-
     // Hardware header card
     androidx.compose.material3.SurfaceKt.surface(
         SensorHwCard {
@@ -233,7 +208,6 @@ pub fn DemoSensorsBody.call(
     let canvas_card_mod = col_scope.weight(fill_w, 1.0f32, true)?
     androidx.compose.material3.SurfaceKt.surface(
         SensorLevelCanvasHost {
-            clock_raw: clock_state.as_raw(),
             handles: me.handles,
         }.into_java()?,
         androidx.compose.material3.SurfaceOpts {
@@ -327,7 +301,6 @@ pub fn SensorHwCol.call(
 
 @java.lambda
 pub struct SensorLevelCanvasHost {
-    pub clock_raw: u64,
     pub handles: AppHandles,
 }
 
@@ -335,12 +308,38 @@ pub fn SensorLevelCanvasHost.call(
     me: SensorLevelCanvasHost,
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    // Smooth draw-phase clock to sample std.hot accelerometer state with zero recompositions
+    let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
+        androidx.compose.animation.core.RememberInfiniteTransitionOpts {
+            label: .Some("sensor_clock"),
+        },
+        composer,
+    )?
+    let lin = androidx.compose.animation.core.EasingKt.get_linear_easing()?
+    let tw = androidx.compose.animation.core.AnimationSpecKt.tween(10000i32, 0i32, lin)?
+    let rep = androidx.compose.animation.core.AnimationSpecKt.infinite_repeatable(
+        tw.as_duration_based_animation_spec(),
+        androidx.compose.animation.core.RepeatMode.Restart()?,
+        0i64,
+    )?
+    let clock_state = androidx.compose.animation.core.InfiniteTransitionKt.animate_float(
+        inf,
+        0.0f32,
+        10.0f32,
+        rep,
+        androidx.compose.animation.core.AnimateFloatOpts {
+            label: .Some("sensor_t"),
+        },
+        composer,
+    )?
+    let clock_weak = clock_state.downgrade()?
+
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
     androidx.compose.foundation.CanvasKt.canvas(
         fill,
         SensorLevelDraw {
-            clock_raw: me.clock_raw,
+            clock_weak,
             sim_handle: me.handles.sim_handle,
         }.into_java()?,
         composer,
@@ -349,7 +348,7 @@ pub fn SensorLevelCanvasHost.call(
 
 @java.lambda
 pub struct SensorLevelDraw {
-    pub clock_raw: u64,
+    pub clock_weak: ns.android.runtime.WeakRef,
     pub sim_handle: u64,
 }
 
@@ -358,7 +357,9 @@ pub fn SensorLevelDraw.call(
     ds: androidx.compose.ui.graphics.drawscope.DrawScope,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     // Subscribe to animation clock for smooth 60/90fps bubble motion
-    let _clock = androidx.compose.runtime.State.from_raw(me.clock_raw).get_value()?
+    if me.clock_weak.upgrade()? is .Some(clock_raw) {
+        let _clock = androidx.compose.runtime.State.from_raw(clock_raw).get_value()?
+    }
     let sz = ds.get_size()?
     let w = androidx.compose.ui.geometry.Size.get_width(sz)?
     let h = androidx.compose.ui.geometry.Size.get_height(sz)?
