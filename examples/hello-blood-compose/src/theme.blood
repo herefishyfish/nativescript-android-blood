@@ -82,11 +82,11 @@ pub fn font_mono_bold(fonts: BloodFonts) -> androidx.compose.ui.text.font.FontFa
 }
 
 pub fn sp(v: f32) -> i64 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.ui.unit.TextUnitKt.get_sp_float(v)?
+    androidx.compose.ui.unit.TextUnitKt.get_sp(v)?
 }
 
 pub fn sharp_shape(radius_dp: f32) -> androidx.compose.ui.graphics.Shape needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(radius_dp)?.as_shape()
+    androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_size(radius_dp)?.as_shape()
 }
 
 pub fn border_1dp(color: i64) -> androidx.compose.foundation.BorderStroke needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -154,14 +154,14 @@ pub fn blood_dark_color_scheme() -> androidx.compose.material3.ColorScheme needs
 pub fn blood_slider_colors(
     composer: androidx.compose.runtime.Composer,
 ) -> androidx.compose.material3.SliderColors needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.material3.SliderDefaults.INSTANCE()?.colors_long_long_long_long_long_long_long_long_long_long(
-        androidx.compose.material3.SliderDefaults_ColorsLongLongLongLongLongLongLongLongLongLongOpts {
+    androidx.compose.material3.SliderDefaults.INSTANCE()?.colors(
+        androidx.compose.material3.SliderDefaults_ColorsOpts {
             thumb_color: .Some(col_blood_kick()),
             active_track_color: .Some(col_blood()),
             active_tick_color: .Some(col_ink()),
             inactive_track_color: .Some(col_surface_bar()),
             inactive_tick_color: .Some(col_rule_strong()),
-            ..androidx.compose.material3.SliderDefaults_ColorsLongLongLongLongLongLongLongLongLongLongOpts.default()
+            ..androidx.compose.material3.SliderDefaults_ColorsOpts.default()
         },
         composer,
     )?
@@ -170,15 +170,15 @@ pub fn blood_slider_colors(
 pub fn blood_switch_colors(
     composer: androidx.compose.runtime.Composer,
 ) -> androidx.compose.material3.SwitchColors needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.material3.SwitchDefaults.INSTANCE()?.colors_long_long_long_long_long_long_long_long_long_long_long_long_long_long_long_long(
-        androidx.compose.material3.SwitchDefaults_ColorsLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongOpts {
+    androidx.compose.material3.SwitchDefaults.INSTANCE()?.colors(
+        androidx.compose.material3.SwitchDefaults_ColorsOpts {
             checked_thumb_color: .Some(col_ink()),
             checked_track_color: .Some(col_blood()),
             checked_border_color: .Some(col_blood_kick()),
             unchecked_thumb_color: .Some(col_ink_2()),
             unchecked_track_color: .Some(col_surface_raised()),
             unchecked_border_color: .Some(col_rule_strong()),
-            ..androidx.compose.material3.SwitchDefaults_ColorsLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongOpts.default()
+            ..androidx.compose.material3.SwitchDefaults_ColorsOpts.default()
         },
         composer,
     )?

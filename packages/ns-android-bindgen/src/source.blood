@@ -719,6 +719,19 @@ pub fn SourceScan.mentions(scan: SourceScan, ident: str) -> bool {
     scan.identifiers.contains(ident)
 }
 
+pub fn SourceScan.mentions_method_family(scan: SourceScan, base: str) -> bool {
+    if scan.identifiers.contains(base) {
+        return true
+    }
+    let prefix = "${base}_"
+    for item in scan.identifiers.items_view() {
+        if item.starts_with(prefix) {
+            return true
+        }
+    }
+    false
+}
+
 priv fn is_composer_type_str(ty: str) -> bool {
     ty == "androidx.compose.runtime.Composer" || ty == "Composer"
 }

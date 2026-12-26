@@ -18,9 +18,9 @@ pub fn DemoScopeScreen.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoScopeColumn { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -46,16 +46,16 @@ pub fn DemoScopeColumn.call(
     )?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
         16.0f32,
         14.0f32,
     )?
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoScopeBody { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(body_mod),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -78,12 +78,12 @@ pub fn DemoScopeBody.call(
     let scope_mod = col_scope.weight(fill_w, 1.0f32, true)?
     androidx.compose.material3.SurfaceKt.surface(
         ScopeCanvasHost { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(scope_mod),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -93,12 +93,12 @@ pub fn DemoScopeBody.call(
     // 2. Waveform selector + Harmonics Slider + Orbit Toggle
     androidx.compose.material3.SurfaceKt.surface(
         ScopeControlsCard { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -117,7 +117,7 @@ pub fn ScopeCanvasHost.call(
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
 
     let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
-        androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
+        androidx.compose.animation.core.RememberInfiniteTransitionOpts.default(),
         composer,
     )?
     let linear = androidx.compose.animation.core.EasingKt.get_linear_easing()?
@@ -133,7 +133,7 @@ pub fn ScopeCanvasHost.call(
         0.0f32,
         TWO_PI_F32,
         spec,
-        androidx.compose.animation.core.InfiniteTransitionKt_AnimateFloatOpts.default(),
+        androidx.compose.animation.core.AnimateFloatOpts.default(),
         composer,
     )?
     let phase_global = ns.android.runtime.Jni.new_global_ref(phase_state.as_raw())?
@@ -145,14 +145,14 @@ pub fn ScopeCanvasHost.call(
         ScopeTouchScrub { handles: me.handles }.into_java()?,
     )?
 
-    androidx.compose.foundation.layout.BoxKt.box__function3(
+    androidx.compose.foundation.layout.BoxKt.box_(
         ScopeCanvasBox {
             phase_raw: phase_global.raw,
             handles: me.handles,
         }.into_java()?,
-        androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts {
+        androidx.compose.foundation.layout.BoxOpts {
             modifier: .Some(touch_mod),
-            ..androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts.default()
+            ..androidx.compose.foundation.layout.BoxOpts.default()
         },
         composer,
     )?
@@ -220,21 +220,21 @@ pub fn ScopeCanvasBox.call(
     )?
 
     let tl = androidx.compose.ui.Alignment.Companion()?.get_top_start()?
-    let tl_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let tl_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         box_scope.align(base_mod, tl)?,
         14.0f32,
         12.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         "DRAG X: HARMONICS · Y: AMPLITUDE",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(tl_mod),
             color: .Some(col_ink_3()),
             font_size: .Some(sp(10.0f32)?),
             font_family: .Some(font_mono_med(me.handles.fonts)),
             letter_spacing: .Some(sp(0.9f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -299,7 +299,7 @@ pub fn ScopeDraw.call(
     let gx = 1i32
     while gx < 8i32 {
         let x = w * (gx.to_f32() / 8.0f32)
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_grid_faint(),
             androidx.compose.ui.geometry.OffsetKt.offset(x, 0.0f32)?,
             androidx.compose.ui.geometry.OffsetKt.offset(x, h)?,
@@ -310,7 +310,7 @@ pub fn ScopeDraw.call(
     let gy = 1i32
     while gy < 6i32 {
         let y = h * (gy.to_f32() / 6.0f32)
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             if gy == 3i32 { col_rule() } else { col_grid_faint() },
             androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, y)?,
             androidx.compose.ui.geometry.OffsetKt.offset(w, y)?,
@@ -339,7 +339,7 @@ pub fn ScopeDraw.call(
             let t = (i.to_f32() / steps.to_f32()) * TWO_PI_F32
             let x = cx + sin_f32(t * a_freq + phase) * rx
             let y = mid_y + sin_f32(t * b_freq) * ry
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_blood(),
                 androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x, y)?,
@@ -368,19 +368,19 @@ pub fn ScopeDraw.call(
             let y2 = mid_y + wave_sample(wave_kind, theta * 1.5f32 - phase * 1.5f32 + 1.0f32) * (amp * 0.62f32) * env
             let y3 = mid_y + cos_f32(theta * 2.0f32 + phase * 2.0f32) * (amp * 0.36f32) * env
 
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_blood_dim(),
                 androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y3)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x, y3)?,
                 3.0f32, round_cap, no_pe, 0.85f32, no_cf, src_over,
             )?
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_blood_kick(),
                 androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y2)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x, y2)?,
                 4.2f32, round_cap, no_pe, 0.80f32, no_cf, src_over,
             )?
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_blood(),
                 androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y1)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x, y1)?,
@@ -405,10 +405,10 @@ pub fn ScopeDraw.call(
             let ox = cx + cos_f32(phase + off) * rx
             let oy = mid_y + sin_f32(phase * harmonics * 0.5f32 + off * 2.0f32) * ry
             let pt = androidx.compose.ui.geometry.OffsetKt.offset(ox, oy)?
-            ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+            ds.draw_circle(
                 col_blood(), 13.0f32, pt, 0.24f32, fill_style, no_cf, src_over,
             )?
-            ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+            ds.draw_circle(
                 col_ink_rim(), 4.5f32, pt, 0.95f32, fill_style, no_cf, src_over,
             )?
             n = n + 1i32
@@ -430,7 +430,7 @@ pub fn ScopeControlsCard.call(
     let wave = androidx.compose.runtime.MutableIntState.from_raw(me.handles.scope_wave_raw).get_int_value()?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         14.0f32,
         12.0f32,
@@ -442,9 +442,9 @@ pub fn ScopeControlsCard.call(
             orbit_on,
             wave,
         }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -471,10 +471,10 @@ pub fn ScopeControlsCol.call(
     // Waveform selector buttons
     androidx.compose.foundation.layout.RowKt.row(
         ScopeWaveButtonsRow { handles: me.handles, wave: me.wave }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             horizontal_arrangement: .Some(space_between),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -488,22 +488,22 @@ pub fn ScopeControlsCol.call(
             slider_val: me.slider_val,
             orbit_on: me.orbit_on,
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             horizontal_arrangement: .Some(space_between),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
 
-    androidx.compose.material3.SliderKt.slider_float_function1(
+    androidx.compose.material3.SliderKt.slider(
         me.slider_val,
         OnScopeSliderChange { slider_raw: me.handles.scope_slider_raw }.into_java()?,
-        androidx.compose.material3.SliderKt_SliderFloatFunction1Opts {
+        androidx.compose.material3.SliderOpts {
             modifier: .Some(fill_w),
             colors: .Some(blood_slider_colors(composer)?),
-            ..androidx.compose.material3.SliderKt_SliderFloatFunction1Opts.default()
+            ..androidx.compose.material3.SliderOpts.default()
         },
         composer,
     )?
@@ -542,20 +542,20 @@ pub fn ScopeTopInfoRow.call(
     let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
     androidx.compose.material3.TextKt.text(
         "HARMONICS  ${format_harmonics(me.slider_val)}",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink()),
             font_size: .Some(sp(12.0f32)?),
             font_family: .Some(font_mono_bold(me.handles.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
     androidx.compose.foundation.layout.RowKt.row(
         ScopeOrbitToggleCluster { handles: me.handles, orbit_on: me.orbit_on }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -576,13 +576,13 @@ pub fn ScopeOrbitToggleCluster.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     androidx.compose.material3.TextKt.text(
         "ORBITS",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_3()),
             font_size: .Some(sp(10.5f32)?),
             font_family: .Some(font_mono_med(me.handles.fonts)),
             letter_spacing: .Some(sp(0.8f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -590,9 +590,9 @@ pub fn ScopeOrbitToggleCluster.call(
     androidx.compose.material3.SwitchKt.switch(
         me.orbit_on,
         OnScopeOrbitToggle { orbit_raw: me.handles.scope_orbit_raw, decor_raw: me.handles.decor_raw }.into_java()?,
-        androidx.compose.material3.SwitchKt_SwitchOpts {
+        androidx.compose.material3.SwitchOpts {
             colors: .Some(blood_switch_colors(composer)?),
-            ..androidx.compose.material3.SwitchKt_SwitchOpts.default()
+            ..androidx.compose.material3.SwitchOpts.default()
         },
         composer,
     )?

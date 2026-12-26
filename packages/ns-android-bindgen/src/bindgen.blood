@@ -421,9 +421,9 @@ priv fn add_transitive_mentions(mut classes: Map<str, BindingEntry>, m: ns.andro
                     let mentioned = src.mentions(me.blood_name)
                     if !mentioned {
                         if m.compose_fn(cid, me.info.name, me.info.jni_signature) is .Some(cf) {
-                            mentioned = src.mentions(method_name(cf.kotlin_name))
+                            mentioned = src.mentions_method_family(method_name(cf.kotlin_name))
                         } else if m.kotlin_alias(cid, me.info.name, me.info.jni_signature) is .Some(ka) {
-                            mentioned = src.mentions(method_name(ka.kotlin_name))
+                            mentioned = src.mentions_method_family(method_name(ka.kotlin_name))
                         }
                     }
                     if mentioned {
@@ -659,6 +659,7 @@ priv fn emit_method_fn(
     info: ns.android.metadata.MethodInfo,
     gate: Option<u32>,
     mut alloc: SlotAlloc,
+    is_pub: bool,
 ) -> (u64, u64) {
     let cslot = alloc.class_slot(owner_jni)
     let mslot = alloc.member_slot()
@@ -684,7 +685,8 @@ priv fn emit_method_fn(
         }
     }
 
-    out.push("pub fn $owner_type.$bname(${std.text.join(params, ", ")})$ret_str ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+    let vis = if is_pub { "pub" } else { "priv" }
+    out.push("$vis fn $owner_type.$bname(${std.text.join(params, ", ")})$ret_str ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
     emit_api_gate_stmt(mut out, gate)
     let jvals: Vec<str> = []
     for i in 0..info.signature.params.len() {
@@ -778,25 +780,128 @@ priv fn has_any_default_param(cf: ns.android.metadata.ComposeFnFact) -> bool {
     false
 }
 
-priv fn count_real_text_params(sig: ns.android.metadata.Signature, rc: u64) -> u64 {
+priv fn is_lambda_param(ty: ns.android.metadata.JType) -> bool {
+    match ty {
+        .Class { jni_name, .. } => jni_name.starts_with("kotlin/jvm/functions/Function"),
+        _ => false,
+    }
+}
+
+priv fn is_synthetic_param_name(name: str) -> bool {
+    let bytes = std.bytes.of_str(name)
+    if bytes.len() < 2u64 || bytes[0] != 'p' {
+        return false
+    }
+    for i in 1..bytes.len() {
+        if bytes[i] < '0' || bytes[i] > '9' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn compose_has_receiver(cf: ns.android.metadata.ComposeFnFact) -> bool {
+    cf.real_count > 0u32 && !cf.param_names.is_empty() && cf.param_names[0] == "receiver"
+}
+
+priv fn compose_req_count(cf: ns.android.metadata.ComposeFnFact) -> u64 {
     let n = 0u64
-    for i in 0..rc {
-        if is_text_param(sig.params[i]) {
+    for i in 0..cf.real_count.to_u64() {
+        if !param_has_default(cf, i) {
             n += 1u64
         }
     }
     n
 }
 
+priv fn compose_non_lambda_req_count(
+    cf: ns.android.metadata.ComposeFnFact,
+    sig: ns.android.metadata.Signature,
+) -> u64 {
+    let n = 0u64
+    for i in 0..cf.real_count.to_u64() {
+        if !param_has_default(cf, i) && !is_lambda_param(sig.params[i]) {
+            n += 1u64
+        }
+    }
+    n
+}
+
+priv fn compose_has_prim_or_text_req(
+    cf: ns.android.metadata.ComposeFnFact,
+    sig: ns.android.metadata.Signature,
+) -> bool {
+    for i in 0..cf.real_count.to_u64() {
+        if !param_has_default(cf, i) {
+            let p = sig.params[i]
+            if (p is .Primitive(_)) || is_text_param(p) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn count_req_text_params(
+    cf: ns.android.metadata.ComposeFnFact,
+    sig: ns.android.metadata.Signature,
+) -> u64 {
+    let n = 0u64
+    for i in 0..cf.real_count.to_u64() {
+        if !param_has_default(cf, i) && is_text_param(sig.params[i]) {
+            n += 1u64
+        }
+    }
+    n
+}
+
+priv fn compose_is_state_holder_only(cf: ns.android.metadata.ComposeFnFact) -> bool {
+    let req = 0u64
+    let is_state = false
+    for i in 0..cf.real_count.to_u64() {
+        if !param_has_default(cf, i) {
+            req += 1u64
+            if cf.param_names[i] == "state" {
+                is_state = true
+            }
+        }
+    }
+    req == 1u64 && is_state
+}
+
 priv fn compare_compose_candidates(a: ComposeCandidate, b: ComposeCandidate) -> Ordering {
     let c1 = a.fact.kotlin_name.cmp(b.fact.kotlin_name)
     if c1 != .Equal { return c1 }
-    if a.fact.real_count < b.fact.real_count { return .Less }
-    if a.fact.real_count > b.fact.real_count { return .Greater }
-    let ta = count_real_text_params(a.info.signature, a.fact.real_count.to_u64())
-    let tb = count_real_text_params(b.info.signature, b.fact.real_count.to_u64())
+    let da = has_any_default_param(a.fact)
+    let db = has_any_default_param(b.fact)
+    if da && !db { return .Less }
+    if !da && db { return .Greater }
+    let ra = compose_has_receiver(a.fact)
+    let rb = compose_has_receiver(b.fact)
+    if !ra && rb { return .Less }
+    if ra && !rb { return .Greater }
+    let nla = compose_non_lambda_req_count(a.fact, a.info.signature) == 0u64
+    let nlb = compose_non_lambda_req_count(b.fact, b.info.signature) == 0u64
+    if nla && !nlb { return .Less }
+    if !nla && nlb { return .Greater }
+    let sha = compose_is_state_holder_only(a.fact)
+    let shb = compose_is_state_holder_only(b.fact)
+    if !sha && shb { return .Less }
+    if sha && !shb { return .Greater }
+    let rqa = compose_req_count(a.fact)
+    let rqb = compose_req_count(b.fact)
+    if rqa < rqb { return .Less }
+    if rqa > rqb { return .Greater }
+    let pa = compose_has_prim_or_text_req(a.fact, a.info.signature)
+    let pb = compose_has_prim_or_text_req(b.fact, b.info.signature)
+    if pa && !pb { return .Less }
+    if !pa && pb { return .Greater }
+    let ta = count_req_text_params(a.fact, a.info.signature)
+    let tb = count_req_text_params(b.fact, b.info.signature)
     if ta > tb { return .Less }
     if ta < tb { return .Greater }
+    if a.fact.real_count < b.fact.real_count { return .Less }
+    if a.fact.real_count > b.fact.real_count { return .Greater }
     a.info.jni_signature.cmp(b.info.jni_signature)
 }
 
@@ -807,15 +912,34 @@ priv fn compare_alias_candidates(a: AliasCandidate, b: AliasCandidate) -> Orderi
     let pb = b.info.signature.params.len()
     if pa < pb { return .Less }
     if pa > pb { return .Greater }
-    let pra = count_primitives(a.info.signature)
-    let prb = count_primitives(b.info.signature)
-    if pra < prb { return .Less }
-    if pra > prb { return .Greater }
     let ta = count_text_params(a.info.signature)
     let tb = count_text_params(b.info.signature)
     if ta > tb { return .Less }
     if ta < tb { return .Greater }
+    let pra = count_primitives(a.info.signature)
+    let prb = count_primitives(b.info.signature)
+    if pra > prb { return .Less }
+    if pra < prb { return .Greater }
     a.info.jni_signature.cmp(b.info.jni_signature)
+}
+
+priv fn kotlin_param_tag(plain: str, raw_name: str, ty: ns.android.metadata.JType) -> str {
+    if raw_name == "receiver" || raw_name.is_empty() || is_synthetic_param_name(raw_name) {
+        return overload_suffix(ty)
+    }
+    let sn = snake_case(raw_name)
+    if sn.is_empty() || sn == plain {
+        return overload_suffix(ty)
+    }
+    sn
+}
+
+priv fn join_ident_suffix(base: str, suffix: str) -> str {
+    if base.ends_with("_") {
+        "${base}${suffix}"
+    } else {
+        "${base}_${suffix}"
+    }
 }
 
 priv fn pick_compose_name(
@@ -828,13 +952,45 @@ priv fn pick_compose_name(
         return plain
     }
     let rc = cf.real_count.to_u64()
+    let has_non_content_req = false
+    for i in 0..rc {
+        if !param_has_default(cf, i) && cf.param_names[i] != "content" {
+            has_non_content_req = true
+        }
+    }
+    let req_tags: Vec<str> = []
+    for i in 0..rc {
+        if !param_has_default(cf, i) {
+            if has_non_content_req && cf.param_names[i] == "content" {
+                continue
+            }
+            req_tags.push(kotlin_param_tag(plain, cf.param_names[i], sig.params[i]))
+        }
+    }
+    if !req_tags.is_empty() {
+        let first_cand = clamp_ident(join_ident_suffix(plain, req_tags[0]), 96u64)
+        if !used.contains(first_cand) {
+            return first_cand
+        }
+        if req_tags.len() >= 2u64 {
+            let joined_cand = clamp_ident(join_ident_suffix(plain, std.text.join(req_tags, "_")), 96u64)
+            if !used.contains(joined_cand) {
+                return joined_cand
+            }
+        }
+    }
+    if rc == 0u64 {
+        let def_cand = clamp_ident(join_ident_suffix(plain, "default"), 96u64)
+        if !used.contains(def_cand) {
+            return def_cand
+        }
+    }
     let req_suffixed = plain.clone()
     let has_req = false
     for i in 0..rc {
         if !param_has_default(cf, i) {
             has_req = true
-            req_suffixed.push("_")
-            req_suffixed.push(overload_suffix(sig.params[i]))
+            req_suffixed = join_ident_suffix(req_suffixed, overload_suffix(sig.params[i]))
         }
     }
     req_suffixed = clamp_ident(req_suffixed, 96u64)
@@ -843,15 +999,14 @@ priv fn pick_compose_name(
     }
     let all_suffixed = plain.clone()
     for i in 0..rc {
-        all_suffixed.push("_")
-        all_suffixed.push(overload_suffix(sig.params[i]))
+        all_suffixed = join_ident_suffix(all_suffixed, overload_suffix(sig.params[i]))
     }
     all_suffixed = clamp_ident(all_suffixed, 96u64)
     if !used.contains(all_suffixed) {
         return all_suffixed
     }
     loop (n: u64 = 2) {
-        let candidate = "${all_suffixed}_$n"
+        let candidate = join_ident_suffix(all_suffixed, "$n")
         if !used.contains(candidate) {
             return candidate
         }
@@ -859,14 +1014,53 @@ priv fn pick_compose_name(
     }
 }
 
+priv fn sig_param_descs(sig: ns.android.metadata.Signature) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in sig.params {
+        out.push(p.descriptor())
+    }
+    out
+}
+
 priv fn pick_alias_name(
     used: Set<str>,
-    kotlin_name: str,
+    ka: ns.android.metadata.KotlinAliasFact,
     sig: ns.android.metadata.Signature,
+    primary_descs: Option<Vec<str>>,
 ) -> str {
-    let plain = clamp_ident(method_name(kotlin_name), 100u64)
+    let plain = clamp_ident(method_name(ka.kotlin_name), 100u64)
     if !used.contains(plain) {
         return plain
+    }
+    let n_params = sig.params.len()
+    if ka.param_names.len() == n_params && n_params > 0u64 {
+        let start_idx = if ka.param_names[0] == "receiver" { 1u64 } else { 0u64 }
+        if primary_descs is .Some(pdescs) {
+            if pdescs.len() == n_params {
+                let diff_tags: Vec<str> = []
+                for i in start_idx..n_params {
+                    if sig.params[i].descriptor() != pdescs[i] {
+                        diff_tags.push(kotlin_param_tag(plain, ka.param_names[i], sig.params[i]))
+                    }
+                }
+                if !diff_tags.is_empty() && diff_tags.len() <= 3u64 {
+                    let diff_cand = clamp_ident("${plain}_${std.text.join(diff_tags, "_")}", 100u64)
+                    if !used.contains(diff_cand) {
+                        return diff_cand
+                    }
+                }
+            }
+        }
+        if n_params > start_idx && (n_params - start_idx) <= 4u64 {
+            let name_tags: Vec<str> = []
+            for i in start_idx..n_params {
+                name_tags.push(kotlin_param_tag(plain, ka.param_names[i], sig.params[i]))
+            }
+            let named_cand = clamp_ident("${plain}_${std.text.join(name_tags, "_")}", 100u64)
+            if !used.contains(named_cand) {
+                return named_cand
+            }
+        }
     }
     let suffixed = plain.clone()
     for p in sig.params {
@@ -948,7 +1142,13 @@ priv fn emit_compose_fn(
 
     let opts_ty = ""
     if has_opts {
-        let base_opts = "${owner_type}_${pascal_from_snake(cname)}Opts"
+        let pascal = pascal_from_snake(cname)
+        let short_opts = clamp_ident("${pascal}Opts", 112u64)
+        let base_opts = if owner_type.ends_with("Kt") && !used_structs.contains(short_opts) {
+            move short_opts
+        } else {
+            "${owner_type}_${pascal}Opts"
+        }
         opts_ty = unique_name(mut used_structs, move base_opts)
         out.push("pub struct $opts_ty {\n")
         for i in 0..rc {
@@ -1104,6 +1304,148 @@ priv fn emit_alias_fn(
     out.push("}\n")
 }
 
+priv struct DispatchVariant {
+    concrete_name: str,
+    param_types: Vec<str>,
+    is_static: bool,
+    ret_type: str,
+    gate: Option<u32>,
+}
+
+priv struct DispatchGroup {
+    base_name: str,
+    diff_idx: u64,
+    is_static: bool,
+    param_types: Vec<str>,
+    ret_type: str,
+    gate: Option<u32>,
+    variants: Vec<(str, str)>,
+}
+
+priv fn method_blood_param_types(sig: ns.android.metadata.Signature) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in sig.params {
+        out.push(blood_param_type(p))
+    }
+    out
+}
+
+priv fn method_blood_ret_type(owner_type: str, info: ns.android.metadata.MethodInfo) -> str {
+    if info.is_constructor() {
+        return owner_type.clone()
+    }
+    match info.signature.ret {
+        .Some(r) => blood_ret_type(r),
+        .None => "",
+    }
+}
+
+priv fn find_single_diff_index(variants: Vec<DispatchVariant>) -> Option<u64> {
+    if variants.len() < 2u64 {
+        return .None
+    }
+    let first = variants[0]
+    let arity = first.param_types.len()
+    if arity == 0u64 {
+        return .None
+    }
+    for i in 1..variants.len() {
+        let v = variants[i]
+        if v.is_static != first.is_static || v.ret_type != first.ret_type || v.gate != first.gate || v.param_types.len() != arity {
+            return .None
+        }
+    }
+    let diff_idx: Option<u64> = .None
+    for p in 0..arity {
+        let differs = for i in 1..variants.len() {
+            if variants[i].param_types[p] != first.param_types[p] {
+                break true
+            }
+        } else {
+            false
+        }
+        if differs {
+            if diff_idx.is_some() {
+                return .None
+            }
+            diff_idx = .Some(p)
+        }
+    }
+    match diff_idx {
+        .None => .None,
+        .Some(d) => {
+            let seen: Set<str> = Set.new()
+            for v in variants {
+                let t = v.param_types[d]
+                if seen.contains(t) {
+                    return .None
+                }
+                seen.insert(t.clone())
+            }
+            .Some(d)
+        }
+    }
+}
+
+priv fn emit_typed_dispatcher(
+    mut out: str,
+    owner_type: str,
+    grp: DispatchGroup,
+    mut used_ns_structs: Set<str>,
+) {
+    let pascal = pascal_from_snake(grp.base_name)
+    let enum_name = unique_name(mut used_ns_structs, "${owner_type}_${pascal}Arg")
+    let trait_name = unique_name(mut used_ns_structs, "${owner_type}_${pascal}Param")
+
+    out.push("pub enum $enum_name {\n")
+    for i in 0..grp.variants.len() {
+        out.push("    V$i(${grp.variants[i].0}),\n")
+    }
+    out.push("}\n")
+    out.push("pub trait $trait_name {\n")
+    out.push("    fn into_arg(v: Self) -> $enum_name\n")
+    out.push("}\n")
+    for i in 0..grp.variants.len() {
+        let vty = grp.variants[i].0
+        let conv = if vty == "str" { "v.clone()" } else { "v" }
+        out.push("impl $trait_name for $vty {\n")
+        out.push("    fn into_arg(v: $vty) -> $enum_name { .V$i($conv) }\n")
+        out.push("}\n")
+    }
+
+    let params: Vec<str> = []
+    if !grp.is_static {
+        params.push("obj: $owner_type")
+    }
+    for i in 0..grp.param_types.len() {
+        if i == grp.diff_idx {
+            params.push("a$i: A")
+        } else {
+            params.push("a$i: ${grp.param_types[i]}")
+        }
+    }
+    let ret_str = if grp.ret_type.is_empty() { "" } else { " -> ${grp.ret_type}" }
+    out.push("pub fn $owner_type.${grp.base_name}<A: $trait_name>(${std.text.join(params, ", ")})$ret_str ${needs_clause(grp.gate)} fails { ns.android.runtime.JavaError } {\n")
+    out.push("    match A.into_arg(a${grp.diff_idx}) {\n")
+    for i in 0..grp.variants.len() {
+        let cname = grp.variants[i].1
+        let args: Vec<str> = []
+        if !grp.is_static {
+            args.push("obj")
+        }
+        for p in 0..grp.param_types.len() {
+            if p == grp.diff_idx {
+                args.push("v")
+            } else {
+                args.push("a$p")
+            }
+        }
+        out.push("        .V$i(v) => $owner_type.$cname(${std.text.join(args, ", ")})?,\n")
+    }
+    out.push("    }\n")
+    out.push("}\n")
+}
+
 priv fn emit_class(
     mut out: str,
     m: ns.android.metadata.Metadata,
@@ -1113,6 +1455,7 @@ priv fn emit_class(
     mut name_cache: Map<str, ClassNames>,
     min_sdk: u32,
     mut alloc: SlotAlloc,
+    mut used_ns_structs: Set<str>,
 ) {
     let cid = entry.class_id
     let ty = type_name(jni_name)
@@ -1164,6 +1507,7 @@ priv fn emit_class(
     let emitted_keys: Set<str> = Set.new()
     let compose_cands: Vec<ComposeCandidate> = []
     let alias_cands: Vec<AliasCandidate> = []
+    let own_regular: Vec<(MethodEntry, Option<u32>, bool)> = []
     let own_methods = name_class_methods(m, cid, mut name_cache)
     for me in move own_methods {
         let cf_opt = m.compose_fn(cid, me.info.name, me.info.jni_signature)
@@ -1171,11 +1515,26 @@ priv fn emit_class(
             .Some(cf) => is_valid_compose_fact(cf, me.info.signature),
             .None => false,
         }
-        let bname = if is_compose {
-            "raw_${me.blood_name}"
-        } else {
-            me.blood_name.clone()
+        let mkey = method_key(me.info.name, me.info.signature.params_descriptor())
+        emitted_keys.insert(move mkey)
+        let gate = method_api_gate(m, cid, me.info, min_sdk)
+        if is_compose {
+            let cslot = alloc.class_slot(jni_name)
+            let mslot = alloc.member_slot()
+            if cf_opt is .Some(cf) {
+                compose_cands.push(ComposeCandidate {
+                    info: move me.info,
+                    fact: move cf,
+                    cslot,
+                    mslot,
+                    gate,
+                })
+            }
+            continue
         }
+        let ka_opt = m.kotlin_alias(cid, me.info.name, me.info.jni_signature)
+        let is_mangled_ka = ka_opt.is_some() && me.info.name.contains("-")
+        let bname = me.blood_name.clone()
         if used.contains(bname) {
             let alt = "java_$bname"
             let final_name = alt.clone()
@@ -1186,58 +1545,50 @@ priv fn emit_class(
             }
             bname = final_name
         }
-        used.insert(bname.clone())
-        let mkey = method_key(me.info.name, me.info.signature.params_descriptor())
-        emitted_keys.insert(move mkey)
-        let gate = method_api_gate(m, cid, me.info, min_sdk)
-        let (cslot, mslot) = emit_method_fn(mut out, jni_name, ty, bname, me.info, gate, mut alloc)
-        if is_compose {
-            if cf_opt is .Some(cf) {
-                compose_cands.push(ComposeCandidate {
+        if is_mangled_ka {
+            used.insert(bname.clone())
+            let _ = emit_method_fn(mut out, jni_name, ty, bname, me.info, gate, mut alloc, false)
+            if ka_opt is .Some(ka) {
+                alias_cands.push(AliasCandidate {
+                    raw_name: move bname,
                     info: move me.info,
-                    fact: move cf,
-                    cslot,
-                    mslot,
+                    fact: move ka,
                     gate,
                 })
             }
-        } else if m.kotlin_alias(cid, me.info.name, me.info.jni_signature) is .Some(ka) {
-            alias_cands.push(AliasCandidate {
-                raw_name: move bname,
-                info: move me.info,
-                fact: move ka,
-                gate,
-            })
+        } else {
+            let ka_copy: Option<ns.android.metadata.KotlinAliasFact> = match ka_opt {
+                .Some(ka) => .Some(ka.clone_fact()),
+                .None => .None,
+            }
+            own_regular.push((MethodEntry {
+                blood_name: bname.clone(),
+                info: me.info.clone(),
+                declaring_jni: me.declaring_jni.clone(),
+            }, gate, ka_copy.is_some()))
+            if ka_copy is .Some(ka) {
+                alias_cands.push(AliasCandidate {
+                    raw_name: move bname,
+                    info: move me.info,
+                    fact: move ka,
+                    gate,
+                })
+            }
         }
     }
 
-    if !compose_cands.is_empty() {
-        compose_cands.sort_by { a, b => compare_compose_candidates(a, b) }
-        let used_structs: Set<str> = Set.new()
-        for cand in move compose_cands {
-            let cname = pick_compose_name(used, cand.fact, cand.info.signature)
-            used.insert(cname.clone())
-            emit_compose_fn(mut out, jni_name, ty, cname, cand, mut used_structs)
-        }
+    let inherited_regular: Vec<(MethodEntry, Option<u32>)> = []
+    let inh_seen_names: Set<str> = Set.new()
+    for r in own_regular {
+        inh_seen_names.insert(r.0.blood_name.clone())
     }
-
-    if !alias_cands.is_empty() {
-        alias_cands.sort_by { a, b => compare_alias_candidates(a, b) }
-        for cand in move alias_cands {
-            let aname = pick_alias_name(used, cand.fact.kotlin_name, cand.info.signature)
-            used.insert(aname.clone())
-            emit_alias_fn(mut out, ty, aname, cand)
-        }
-    }
-
-    // Emit inherited non-constructor instance methods because Blood has no Deref coercion.
     for sup_id in m.class_superclasses(cid) {
         let sup_jni = m.class_jni_name(sup_id)
         if sup_jni == "java/lang/Object" {
             continue
         }
         let sup_methods = name_class_methods(m, sup_id, mut name_cache)
-        for me in sup_methods {
+        for me in move sup_methods {
             if me.info.is_constructor() || me.info.is_static {
                 continue
             }
@@ -1245,13 +1596,265 @@ priv fn emit_class(
             if emitted_keys.contains(mkey) {
                 continue
             }
-            if used.contains(me.blood_name) {
+            if used.contains(me.blood_name) || inh_seen_names.contains(me.blood_name) {
                 continue
             }
             emitted_keys.insert(move mkey)
-            used.insert(me.blood_name.clone())
+            inh_seen_names.insert(me.blood_name.clone())
             let gate = method_api_gate(m, cid, me.info, min_sdk)
-            let _ = emit_method_fn(mut out, jni_name, ty, me.blood_name, me.info, gate, mut alloc)
+            inherited_regular.push((move me, gate))
+        }
+    }
+
+    if !compose_cands.is_empty() {
+        compose_cands.sort_by { a, b => compare_compose_candidates(a, b) }
+        for cand in move compose_cands {
+            let cname = pick_compose_name(used, cand.fact, cand.info.signature)
+            used.insert(cname.clone())
+            emit_compose_fn(mut out, jni_name, ty, cname, cand, mut used_ns_structs)
+        }
+    }
+
+    let by_base: Map<str, Vec<DispatchVariant>> = Map.new()
+    let base_plain_arity: Map<str, u64> = Map.new()
+    for r in own_regular {
+        let base = method_name(r.0.info.name)
+        if !used.contains(base) {
+            let ptys = method_blood_param_types(r.0.info.signature)
+            let is_st = r.0.info.is_static || r.0.info.is_constructor()
+            let rty = method_blood_ret_type(ty, r.0.info)
+            if r.0.blood_name == base && !base_plain_arity.contains(base) {
+                base_plain_arity.insert(base.clone(), ptys.len())
+            }
+            by_base.push_entry(move base, DispatchVariant {
+                concrete_name: r.0.blood_name.clone(),
+                param_types: move ptys,
+                is_static: is_st,
+                ret_type: move rty,
+                gate: r.1,
+            })
+        }
+    }
+    for r in inherited_regular {
+        let base = method_name(r.0.info.name)
+        if !used.contains(base) {
+            let ptys = method_blood_param_types(r.0.info.signature)
+            let rty = method_blood_ret_type(ty, r.0.info)
+            if r.0.blood_name == base && !base_plain_arity.contains(base) {
+                base_plain_arity.insert(base.clone(), ptys.len())
+            }
+            by_base.push_entry(move base, DispatchVariant {
+                concrete_name: r.0.blood_name.clone(),
+                param_types: move ptys,
+                is_static: false,
+                ret_type: move rty,
+                gate: r.1,
+            })
+        }
+    }
+    alias_cands.sort_by { a, b => compare_alias_candidates(a, b) }
+    for cand in alias_cands {
+        let base = clamp_ident(method_name(cand.fact.kotlin_name), 100u64)
+        if !used.contains(base) {
+            let ptys = method_blood_param_types(cand.info.signature)
+            let rty = method_blood_ret_type(ty, cand.info)
+            if !base_plain_arity.contains(base) {
+                base_plain_arity.insert(base.clone(), ptys.len())
+            }
+            by_base.push_entry(move base, DispatchVariant {
+                concrete_name: "",
+                param_types: move ptys,
+                is_static: cand.info.is_static,
+                ret_type: move rty,
+                gate: cand.gate,
+            })
+        }
+    }
+
+    let dispatch_diff_idx: Map<str, u64> = Map.new()
+    let dispatch_order: Vec<str> = []
+    by_base.for_each { base, list =>
+        if base_plain_arity.get_view(base) is .Some(arity) {
+            let same_arity: Vec<DispatchVariant> = []
+            for idx in 0..list.len() {
+                let item = list[idx]
+                if item.param_types.len() == arity {
+                    let ptys_copy: Vec<str> = []
+                    for p in 0..item.param_types.len() {
+                        ptys_copy.push(item.param_types[p].clone())
+                    }
+                    same_arity.push(DispatchVariant {
+                        concrete_name: item.concrete_name.clone(),
+                        param_types: move ptys_copy,
+                        is_static: item.is_static,
+                        ret_type: item.ret_type.clone(),
+                        gate: item.gate,
+                    })
+                }
+            }
+            if find_single_diff_index(same_arity) is .Some(d) {
+                dispatch_diff_idx.insert(base.clone(), d)
+                dispatch_order.push(base.clone())
+                let _ = used.insert(base.clone())
+            }
+        }
+    }
+    dispatch_order.sort()
+
+    let dispatch_groups: Map<str, DispatchGroup> = Map.new()
+
+    for r in move own_regular {
+        let me = r.0
+        let gate = r.1
+        let base = method_name(me.info.name)
+        let bname = me.blood_name.clone()
+        if dispatch_diff_idx.get_view(base) is .Some(d) {
+            let arity = base_plain_arity.get_view(base) ?? 0u64
+            if bname == base {
+                let tag = overload_suffix(me.info.signature.params[d])
+                let cand_name = clamp_ident(join_ident_suffix(base, tag), 100u64)
+                bname = if !used.contains(cand_name) {
+                    cand_name
+                } else {
+                    pick_overload_name(used, me.info)
+                }
+            }
+            if used.contains(bname) {
+                bname = pick_overload_name(used, me.info)
+            }
+            if me.info.signature.params.len() == arity {
+                let ptys = method_blood_param_types(me.info.signature)
+                let vty = ptys[d].clone()
+                if dispatch_groups.remove(base) is .Some(g) {
+                    g.variants.push((move vty, bname.clone()))
+                    dispatch_groups.insert(base.clone(), move g)
+                } else {
+                    let vars: Vec<(str, str)> = [(move vty, bname.clone())]
+                    dispatch_groups.insert(base.clone(), DispatchGroup {
+                        base_name: base.clone(),
+                        diff_idx: d.to_owned(),
+                        is_static: me.info.is_static || me.info.is_constructor(),
+                        param_types: move ptys,
+                        ret_type: method_blood_ret_type(ty, me.info),
+                        gate,
+                        variants: move vars,
+                    })
+                }
+            }
+        }
+        used.insert(bname.clone())
+        let _ = emit_method_fn(mut out, jni_name, ty, bname, me.info, gate, mut alloc, true)
+    }
+
+    if !alias_cands.is_empty() {
+        let primary_descs: Map<str, Vec<str>> = Map.new()
+        for cand in move alias_cands {
+            let kname = cand.fact.kotlin_name.clone()
+            let base = clamp_ident(method_name(kname), 100u64)
+            let pdescs: Option<Vec<str>> = match primary_descs.get_view(kname) {
+                .Some(ds) => {
+                    let copy: Vec<str> = []
+                    for idx in 0..ds.len() {
+                        copy.push(ds[idx].clone())
+                    }
+                    .Some(copy)
+                }
+                .None => {
+                    primary_descs.insert(move kname, sig_param_descs(cand.info.signature))
+                    .None
+                }
+            }
+            let aname = if dispatch_diff_idx.get_view(base) is .Some(d) {
+                let arity = base_plain_arity.get_view(base) ?? 0u64
+                if cand.info.signature.params.len() == arity && d < cand.fact.param_names.len() {
+                    let tag = kotlin_param_tag(base, cand.fact.param_names[d], cand.info.signature.params[d])
+                    let pref = clamp_ident(join_ident_suffix(base, tag), 100u64)
+                    if !used.contains(pref) {
+                        pref
+                    } else {
+                        pick_alias_name(used, cand.fact, cand.info.signature, pdescs)
+                    }
+                } else {
+                    pick_alias_name(used, cand.fact, cand.info.signature, pdescs)
+                }
+            } else {
+                pick_alias_name(used, cand.fact, cand.info.signature, pdescs)
+            }
+            if dispatch_diff_idx.get_view(base) is .Some(d) {
+                let arity = base_plain_arity.get_view(base) ?? 0u64
+                if cand.info.signature.params.len() == arity {
+                    let ptys = method_blood_param_types(cand.info.signature)
+                    let vty = ptys[d].clone()
+                    if dispatch_groups.remove(base) is .Some(g) {
+                        g.variants.push((move vty, aname.clone()))
+                        dispatch_groups.insert(base.clone(), move g)
+                    } else {
+                        let vars: Vec<(str, str)> = [(move vty, aname.clone())]
+                        dispatch_groups.insert(base.clone(), DispatchGroup {
+                            base_name: base.clone(),
+                            diff_idx: d.to_owned(),
+                            is_static: cand.info.is_static,
+                            param_types: move ptys,
+                            ret_type: method_blood_ret_type(ty, cand.info),
+                            gate: cand.gate,
+                            variants: move vars,
+                        })
+                    }
+                }
+            }
+            used.insert(aname.clone())
+            emit_alias_fn(mut out, ty, aname, cand)
+        }
+    }
+
+    for r in move inherited_regular {
+        let me = r.0
+        let gate = r.1
+        let base = method_name(me.info.name)
+        let bname = me.blood_name.clone()
+        if dispatch_diff_idx.get_view(base) is .Some(d) {
+            let arity = base_plain_arity.get_view(base) ?? 0u64
+            if bname == base {
+                let tag = overload_suffix(me.info.signature.params[d])
+                let cand_name = clamp_ident(join_ident_suffix(base, tag), 100u64)
+                bname = if !used.contains(cand_name) {
+                    cand_name
+                } else {
+                    pick_overload_name(used, me.info)
+                }
+            }
+            if used.contains(bname) {
+                bname = pick_overload_name(used, me.info)
+            }
+            if me.info.signature.params.len() == arity {
+                let ptys = method_blood_param_types(me.info.signature)
+                let vty = ptys[d].clone()
+                if dispatch_groups.remove(base) is .Some(g) {
+                    g.variants.push((move vty, bname.clone()))
+                    dispatch_groups.insert(base.clone(), move g)
+                } else {
+                    let vars: Vec<(str, str)> = [(move vty, bname.clone())]
+                    dispatch_groups.insert(base.clone(), DispatchGroup {
+                        base_name: base.clone(),
+                        diff_idx: d.to_owned(),
+                        is_static: false,
+                        param_types: move ptys,
+                        ret_type: method_blood_ret_type(ty, me.info),
+                        gate,
+                        variants: move vars,
+                    })
+                }
+            }
+        }
+        used.insert(bname.clone())
+        let _ = emit_method_fn(mut out, jni_name, ty, bname, me.info, gate, mut alloc, true)
+    }
+
+    for base in dispatch_order {
+        if dispatch_groups.remove(base) is .Some(grp) {
+            if grp.variants.len() >= 2u64 {
+                emit_typed_dispatcher(mut out, ty, grp, mut used_ns_structs)
+            }
         }
     }
 
@@ -1358,8 +1961,12 @@ priv fn emit_bindings(
                 sorted.push((item.0.clone(), BindingEntry { class_id: item.1.class_id, full: item.1.full }))
             }
             sorted.sort_by_key { p => p.0.clone() }
+            let used_ns_structs: Set<str> = Set.new()
             for pair in sorted {
-                emit_class(mut out, m, classes, pair.0, pair.1, mut name_cache, min_sdk, mut alloc)
+                used_ns_structs.insert(type_name(pair.0))
+            }
+            for pair in sorted {
+                emit_class(mut out, m, classes, pair.0, pair.1, mut name_cache, min_sdk, mut alloc, mut used_ns_structs)
             }
         }
     }

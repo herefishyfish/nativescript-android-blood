@@ -135,9 +135,9 @@ pub fn BloodRootContent.call(
     let scheme = blood_dark_color_scheme()?
     androidx.compose.material3.MaterialThemeKt.material_theme(
         BloodRootSurface { handles: me.handles }.into_java()?,
-        androidx.compose.material3.MaterialThemeKt_MaterialThemeOpts {
+        androidx.compose.material3.MaterialThemeOpts {
             color_scheme: .Some(scheme),
-            ..androidx.compose.material3.MaterialThemeKt_MaterialThemeOpts.default()
+            ..androidx.compose.material3.MaterialThemeOpts.default()
         },
         composer,
     )?
@@ -156,11 +156,11 @@ pub fn BloodRootSurface.call(
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
     androidx.compose.material3.SurfaceKt.surface(
         BloodRouterHost { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill),
             color: .Some(col_ground()),
             content_color: .Some(col_ink()),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -176,7 +176,7 @@ pub fn BloodRouterHost.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let route = androidx.compose.runtime.MutableIntState.from_raw(me.handles.route_raw).get_int_value()?
-    let boxed_route = java.lang.Integer.value_of_int(route)?
+    let boxed_route = java.lang.Integer.value_of(route)?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let safe_mod = androidx.compose.foundation.layout.WindowInsetsPadding_androidKt.system_bars_padding(
@@ -188,7 +188,7 @@ pub fn BloodRouterHost.call(
     androidx.compose.animation.CrossfadeKt.crossfade(
         boxed_route.as_object(),
         BloodRouteContent { handles: me.handles }.into_java()?,
-        androidx.compose.animation.CrossfadeKt_CrossfadeOpts {
+        androidx.compose.animation.CrossfadeOpts {
             modifier: .Some(safe_mod),
             animation_spec: .Some(anim_spec.as_finite_animation_spec()),
             label: .Some("blood_route"),

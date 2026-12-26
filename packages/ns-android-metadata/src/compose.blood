@@ -31,6 +31,7 @@ pub struct KotlinAliasFact {
     pub jvm_name: str,
     pub jvm_desc: str,
     pub kotlin_name: str,
+    pub param_names: Vec<str>,
 }
 
 pub fn KotlinAliasFact.clone_fact(f: KotlinAliasFact) -> KotlinAliasFact {
@@ -39,6 +40,7 @@ pub fn KotlinAliasFact.clone_fact(f: KotlinAliasFact) -> KotlinAliasFact {
         jvm_name: f.jvm_name.clone(),
         jvm_desc: f.jvm_desc.clone(),
         kotlin_name: f.kotlin_name.clone(),
+        param_names: f.param_names.clone(),
     }
 }
 
@@ -152,18 +154,24 @@ pub fn ComposeFacts.parse(text: str) -> ComposeFacts fails { MetadataError } {
                     aliases: Map.new(),
                 })
             }
-        } else if fields.len() == 6 && fields[0] == "KA" {
+        } else if (fields.len() == 6 || fields.len() == 7) && fields[0] == "KA" {
             let owner = fields[1].to_owned()
             let is_static = parse_compose_bool(fields[2])?
             let jvm_name = fields[3].to_owned()
             let jvm_desc = fields[4].to_owned()
             let kotlin_name = fields[5].to_owned()
+            let param_names = if fields.len() == 7 {
+                split_compose_csv(fields[6])
+            } else {
+                []
+            }
             let key = compose_member_key(jvm_name, jvm_desc)
             let fact = KotlinAliasFact {
                 is_static,
                 jvm_name,
                 jvm_desc,
                 kotlin_name,
+                param_names,
             }
             if classes.remove(owner) is .Some(entry) {
                 entry.aliases.insert(move key, move fact)

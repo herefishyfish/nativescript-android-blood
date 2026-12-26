@@ -17,9 +17,9 @@ pub fn DemoTouchScreen.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoTouchColumn { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -45,7 +45,7 @@ pub fn DemoTouchColumn.call(
     )?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
         16.0f32,
         14.0f32,
@@ -53,9 +53,9 @@ pub fn DemoTouchColumn.call(
 
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoTouchBody { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(body_mod),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -77,12 +77,12 @@ pub fn DemoTouchBody.call(
     // Live HUD strip
     androidx.compose.material3.SurfaceKt.surface(
         FieldHudBar { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -93,12 +93,12 @@ pub fn DemoTouchBody.call(
     let canvas_mod = col_scope.weight(fill_w, 1.0f32, true)?
     androidx.compose.material3.SurfaceKt.surface(
         FieldCanvasHost { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(canvas_mod),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -108,12 +108,12 @@ pub fn DemoTouchBody.call(
     // Mode dock: ATTRACT / REPEL / VORTEX / RIPPLE + FREEZE
     androidx.compose.material3.SurfaceKt.surface(
         FieldModeDock { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -144,7 +144,7 @@ pub fn FieldHudBar.call(
     }
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         14.0f32,
         10.0f32,
@@ -158,10 +158,10 @@ pub fn FieldHudBar.call(
             mode_name,
             fonts: me.handles.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(padded),
             horizontal_arrangement: .Some(space_between),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -182,34 +182,34 @@ pub fn FieldHudRow.call(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.TextKt.text(
         "PTRS ${me.active_pts}/5",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(if me.active_pts > 0i32 { col_blood_kick() } else { col_ink() }),
             font_size: .Some(sp(12.0f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
     androidx.compose.material3.TextKt.text(
         "PEAK ${me.peak_pts}",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_2()),
             font_size: .Some(sp(12.0f32)?),
             font_family: .Some(font_mono(me.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
     androidx.compose.material3.TextKt.text(
         "FIELD ${me.mode_name}",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_blood()),
             font_size: .Some(sp(12.0f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -228,7 +228,7 @@ pub fn FieldCanvasHost.call(
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
 
     let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
-        androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
+        androidx.compose.animation.core.RememberInfiniteTransitionOpts.default(),
         composer,
     )?
     let linear = androidx.compose.animation.core.EasingKt.get_linear_easing()?
@@ -244,7 +244,7 @@ pub fn FieldCanvasHost.call(
         0.0f32,
         10.0f32,
         spec,
-        androidx.compose.animation.core.InfiniteTransitionKt_AnimateFloatOpts.default(),
+        androidx.compose.animation.core.AnimateFloatOpts.default(),
         composer,
     )?
     let clock_global = ns.android.runtime.Jni.new_global_ref(clock_state.as_raw())?
@@ -461,7 +461,7 @@ pub fn FieldCanvasDraw.call(
 
             let col = compose_lerp_rgb(96.0f32, 96.0f32, 108.0f32, 244.0f32, 56.0f32, 82.0f32, h_clamped)
             let sw = 2.4f32 + h_clamped * 2.8f32
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col,
                 androidx.compose.ui.geometry.OffsetKt.offset(x0, y0)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x1, y1)?,
@@ -469,7 +469,7 @@ pub fn FieldCanvasDraw.call(
             )?
 
             if h_clamped > 0.45f32 {
-                ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                ds.draw_circle(
                     col_ink_rim(),
                     2.6f32 * h_clamped,
                     androidx.compose.ui.geometry.OffsetKt.offset(x1, y1)?,
@@ -490,7 +490,7 @@ pub fn FieldCanvasDraw.call(
         while a < count.to_u64() {
             let b = a + 1u64
             while b < count.to_u64() {
-                ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+                ds.draw_line(
                     col_blood(),
                     androidx.compose.ui.geometry.OffsetKt.offset(pxs[a], pys[a])?,
                     androidx.compose.ui.geometry.OffsetKt.offset(pxs[b], pys[b])?,
@@ -509,7 +509,7 @@ pub fn FieldCanvasDraw.call(
         let ry = pys[p]
         let r_col = if count > 0i32 { col_blood_glow() } else { col_blood_dim() }
         draw_ring_segments(ds, rx, ry, if count > 0i32 { 34.0f32 } else { 18.0f32 }, 28i32, r_col, 2.4f32, 0.92f32)?
-        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+        ds.draw_circle(
             if count > 0i32 { col_ink() } else { col_blood() },
             if count > 0i32 { 5.5f32 } else { 4.0f32 },
             androidx.compose.ui.geometry.OffsetKt.offset(rx, ry)?,
@@ -534,7 +534,7 @@ pub fn FieldModeDock.call(
     let mode = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_mode_raw).get_int_value()?
     let frozen = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_frozen_raw).get_int_value()? != 0i32
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         10.0f32,
         10.0f32,
@@ -547,10 +547,10 @@ pub fn FieldModeDock.call(
             mode,
             frozen,
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(padded),
             horizontal_arrangement: .Some(space_between),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?

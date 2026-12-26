@@ -18,9 +18,9 @@ pub fn ExamplesScreen.call(
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
     androidx.compose.foundation.layout.ColumnKt.column(
         ExamplesScreenColumn { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(fill),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -47,7 +47,7 @@ pub fn ExamplesScreenColumn.call(
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let scroll_state = androidx.compose.foundation.ScrollKt.remember_scroll_state(
-        androidx.compose.foundation.ScrollKt_RememberScrollStateOpts.default(),
+        androidx.compose.foundation.RememberScrollStateOpts.default(),
         composer,
     )?
     let no_fling = androidx.compose.foundation.gestures.FlingBehavior.from_raw(0u64)
@@ -58,7 +58,7 @@ pub fn ExamplesScreenColumn.call(
         no_fling,
         false,
     )?
-    let list_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let list_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         scroll_mod,
         16.0f32,
         14.0f32,
@@ -66,9 +66,9 @@ pub fn ExamplesScreenColumn.call(
 
     androidx.compose.foundation.layout.ColumnKt.column(
         ExamplesListContent { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(list_mod),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -88,13 +88,13 @@ pub fn ExamplesListContent.call(
 
     androidx.compose.material3.TextKt.text(
         "DIRECT BLOOD -> JETPACK COMPOSE SPECIMENS",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_3()),
             font_size: .Some(sp(10.0f32)?),
             font_family: .Some(font_mono_bold(me.handles.fonts)),
             letter_spacing: .Some(sp(1.1f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -180,12 +180,12 @@ pub fn ExamplesListContent.call(
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
     androidx.compose.material3.TextKt.text(
         "every pixel, touch frame, and spring step executes in native arm64 blood with zero kotlin shims.",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_3()),
             font_size: .Some(sp(11.0f32)?),
             font_family: .Some(font_mono(me.handles.fonts)),
             line_height: .Some(sp(16.0f32)?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -203,7 +203,7 @@ priv fn draw_example_card(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+    androidx.compose.material3.SurfaceKt.surface_on_click(
         NavigateRouteClick { handles, target: target_route }.into_java()?,
         ExampleCardBody {
             index_label: index_label.clone(),
@@ -213,12 +213,12 @@ priv fn draw_example_card(
             glyph_kind,
             fonts: handles.fonts,
         }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+        androidx.compose.material3.SurfaceOnClickOpts {
             modifier: .Some(fill_w),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+            ..androidx.compose.material3.SurfaceOnClickOpts.default()
         },
         composer,
     )?
@@ -239,7 +239,7 @@ pub fn ExampleCardBody.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         14.0f32,
         14.0f32,
@@ -254,10 +254,10 @@ pub fn ExampleCardBody.call(
             glyph_kind: me.glyph_kind,
             fonts: me.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(padded),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -281,15 +281,15 @@ pub fn ExampleCardRow.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
 
     // Left: 50x50 custom-drawn miniature specimen glyph inside bordered tile
-    let tile_mod = androidx.compose.foundation.layout.SizeKt.size_modifier_float_float(base_mod, 50.0f32, 50.0f32)?
+    let tile_mod = androidx.compose.foundation.layout.SizeKt.size_width_height(base_mod, 50.0f32, 50.0f32)?
     androidx.compose.material3.SurfaceKt.surface(
         ExampleMiniGlyphHost { glyph_kind: me.glyph_kind }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(tile_mod),
             shape: .Some(sharp_shape(3.0f32)?),
             color: .Some(col_ground()),
             border: .Some(border_1dp(col_rule_strong())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -309,9 +309,9 @@ pub fn ExampleCardRow.call(
             tag: me.tag.clone(),
             fonts: me.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(text_col_mod),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -323,12 +323,12 @@ pub fn ExampleCardRow.call(
 
     androidx.compose.material3.TextKt.text(
         "->",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_blood_kick()),
             font_size: .Some(sp(15.0f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -358,9 +358,9 @@ pub fn ExampleCardTextCol.call(
             tag: me.tag.clone(),
             fonts: me.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -372,13 +372,13 @@ pub fn ExampleCardTextCol.call(
 
     androidx.compose.material3.TextKt.text(
         me.summary,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_2()),
             font_size: .Some(sp(11.5f32)?),
             font_family: .Some(font_mono(me.fonts)),
             line_height: .Some(sp(16.0f32)?),
             max_lines: .Some(2i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -400,25 +400,25 @@ pub fn ExampleCardHeaderRow.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     androidx.compose.material3.TextKt.text(
         me.index_label,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_blood()),
             font_size: .Some(sp(12.0f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.width(base_mod, 7.0f32)?, composer)?
     androidx.compose.material3.TextKt.text(
         me.title,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink()),
             font_size: .Some(sp(14.5f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(0.6f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -474,7 +474,7 @@ pub fn ExampleMiniGlyphDraw.call(
                 let y = h * (0.24f32 + r.to_f32() * 0.26f32)
                 let lit = ((r + c) % 2i32) == 0i32
                 let col = if lit { col_blood() } else { col_rule_strong() }
-                ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                ds.draw_circle(
                     col, if lit { w * 0.085f32 } else { w * 0.055f32 },
                     androidx.compose.ui.geometry.OffsetKt.offset(x, y)?,
                     1.0f32, fill_style, no_cf, src_over,
@@ -492,24 +492,24 @@ pub fn ExampleMiniGlyphDraw.call(
             let a = k.to_f32() * (TWO_PI_F32 / 8.0f32)
             let p0 = androidx.compose.ui.geometry.OffsetKt.offset(cx + cos_f32(a) * w * 0.16f32, cy + sin_f32(a) * h * 0.16f32)?
             let p1 = androidx.compose.ui.geometry.OffsetKt.offset(cx + cos_f32(a) * w * 0.36f32, cy + sin_f32(a) * h * 0.36f32)?
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 if (k % 2i32) == 0i32 { col_blood_kick() } else { col_ink_2() },
                 p0, p1, 3.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
             )?
             k = k + 1i32
         }
-        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+        ds.draw_circle(
             col_blood(), w * 0.07f32, androidx.compose.ui.geometry.OffsetKt.offset(cx, cy)?, 1.0f32, fill_style, no_cf, src_over,
         )?
     } else if me.glyph_kind == 2i32 {
         // Spring tether + displaced node
         let p0 = androidx.compose.ui.geometry.OffsetKt.offset(w * 0.25f32, h * 0.72f32)?
         let p1 = androidx.compose.ui.geometry.OffsetKt.offset(w * 0.72f32, h * 0.28f32)?
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_blood_dim(), p0, p1, 3.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
         )?
         draw_ring_segments(ds, w * 0.25f32, h * 0.72f32, w * 0.08f32, 16i32, col_ink_2(), 2.0f32, 1.0f32)?
-        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+        ds.draw_circle(
             col_blood(), w * 0.14f32, p1, 1.0f32, fill_style, no_cf, src_over,
         )?
     } else if me.glyph_kind == 3i32 {
@@ -521,7 +521,7 @@ pub fn ExampleMiniGlyphDraw.call(
             let t = s.to_f32() / 12.0f32
             let x = w * (0.14f32 + t * 0.72f32)
             let y = h * 0.5f32 - sin_f32(t * TWO_PI_F32) * h * 0.26f32
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_blood_kick(),
                 androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x, y)?,
@@ -539,7 +539,7 @@ pub fn ExampleMiniGlyphDraw.call(
             let y = h * (0.22f32 + b.to_f32() * 0.19f32)
             let x0 = w * 0.16f32
             let x1 = x0 + w * 0.68f32 * bar_lens[b]
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 if b == 0u64 { col_blood() } else { col_rule_strong() },
                 androidx.compose.ui.geometry.OffsetKt.offset(x0, y)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(x1, y)?,
@@ -551,7 +551,7 @@ pub fn ExampleMiniGlyphDraw.call(
         // Native Android JNI chip icon (core square + pins)
         let pad = w * 0.28f32
         let core = w - pad * 2.0f32
-        ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+        ds.draw_rect(
             col_blood(),
             androidx.compose.ui.geometry.OffsetKt.offset(pad, pad)?,
             androidx.compose.ui.geometry.SizeKt.size(core, core)?,
@@ -560,13 +560,13 @@ pub fn ExampleMiniGlyphDraw.call(
         let pin = 0i32
         while pin < 3i32 {
             let off = w * (0.32f32 + pin.to_f32() * 0.18f32)
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_ink_2(),
                 androidx.compose.ui.geometry.OffsetKt.offset(off, w * 0.12f32)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(off, pad)?,
                 2.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
             )?
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 col_ink_2(),
                 androidx.compose.ui.geometry.OffsetKt.offset(off, w - pad)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(off, w * 0.88f32)?,

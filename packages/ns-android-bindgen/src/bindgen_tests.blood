@@ -196,12 +196,16 @@ test "generate emits bindings, dispatch, manifest, and keep rules for hello_bloo
         assert out.bindings_blood.contains("namespace android.view_")
         assert out.bindings_blood.contains("pub struct TextView { pub raw: u64 }")
         assert out.bindings_blood.contains("pub struct MaterialButton { pub raw: u64 }")
-        assert out.bindings_blood.contains("pub fn MaterialButton.set_text(obj: MaterialButton, a0: str)")
+        assert out.bindings_blood.contains("pub fn MaterialButton.set_text<A: MaterialButton_SetTextParam>(obj: MaterialButton, a0: A)")
+        assert out.bindings_blood.contains("impl MaterialButton_SetTextParam for str")
+        assert out.bindings_blood.contains("impl MaterialButton_SetTextParam for i32")
         assert out.bindings_blood.contains("pub fn MaterialButton.set_on_click_listener(obj: MaterialButton, a0: android.view_.View_OnClickListener)")
         assert out.bindings_blood.contains("pub fn LinearLayout.VERTICAL() -> i32")
         assert out.bindings_blood.contains("pub fn Gravity.CENTER() -> i32")
         assert out.bindings_blood.contains("pub fn ViewGroup_LayoutParams.WRAP_CONTENT() -> i32")
-        assert out.bindings_blood.contains("pub fn Snackbar.make(a0: android.view_.View, a1: str, a2: i32)")
+        assert out.bindings_blood.contains("pub fn Snackbar.make<A: Snackbar_MakeParam>(a0: android.view_.View, a1: A, a2: i32)")
+        assert out.bindings_blood.contains("impl Snackbar_MakeParam for str")
+        assert out.bindings_blood.contains("impl Snackbar_MakeParam for i32")
         assert out.bindings_blood.contains("pub fn BaseTransientBottomBar.LENGTH_SHORT() -> i32")
         assert out.bindings_blood.contains("pub fn Activity.as_context(obj: Activity) -> android.content.Context")
         assert out.bindings_blood.contains("android/view/View$$$$OnClickListener")
@@ -535,6 +539,191 @@ test "java.lambda supports primitive return types for PointerInteropFilter and p
     assert !scan.extended[0].overrides[0].ret_is_option
     assert scan.extended[1].base_java == "kotlin.jvm.functions.Function1"
     assert scan.extended[1].overrides[0].ret_type == "i32"
+}
+
+priv fn mk_test_cf(
+    kname: str,
+    rc: u32,
+    dints: u32,
+    dmask: u64,
+    pnames: Vec<str>,
+) -> ns.android.metadata.ComposeFnFact {
+    ns.android.metadata.ComposeFnFact {
+        is_static: true,
+        jvm_name: kname.clone(),
+        jvm_desc: "",
+        kotlin_name: kname.clone(),
+        real_count: rc,
+        changed_ints: 1u32,
+        default_ints: dints,
+        default_mask: dmask,
+        param_names: pnames.clone(),
+    }
+}
+
+priv fn mk_test_cls(jni: str, simple: str) -> ns.android.metadata.JType {
+    ns.android.metadata.JType.Class { node_id: 0u32, jni_name: jni.clone(), simple_name: simple.clone() }
+}
+
+priv fn mk_test_cand(
+    name: str,
+    jni_sig: str,
+    params: Vec<ns.android.metadata.JType>,
+    fact: ns.android.metadata.ComposeFnFact,
+) -> ComposeCandidate {
+    ComposeCandidate {
+        info: ns.android.metadata.MethodInfo {
+            class_id: 0u32,
+            declaring_id: 0u32,
+            is_static: true,
+            name: name.clone(),
+            sig_offset: 0u32,
+            resolved: true,
+            signature: ns.android.metadata.Signature { params: params.clone(), ret: .None },
+            jni_signature: jni_sig.clone(),
+            access: .Some(9u32),
+        },
+        fact: fact.clone_fact(),
+        cslot: 0u64,
+        mslot: 0u64,
+        gate: .None,
+    }
+}
+
+priv fn t_fn(n: u32) -> ns.android.metadata.JType {
+    mk_test_cls("kotlin/jvm/functions/Function$n", "Function$n")
+}
+
+priv fn t_mod() -> ns.android.metadata.JType {
+    mk_test_cls("androidx/compose/ui/Modifier", "Modifier")
+}
+
+priv fn t_bool() -> ns.android.metadata.JType { ns.android.metadata.JType.Primitive(.Boolean) }
+priv fn t_float() -> ns.android.metadata.JType { ns.android.metadata.JType.Primitive(.Float) }
+priv fn t_long() -> ns.android.metadata.JType { ns.android.metadata.JType.Primitive(.Long) }
+
+test "compose and kotlin alias naming uses Kotlin parameter names instead of erased types" {
+    // Surface overloads: plain, on_click, selected, checked
+    let used_surf: Set<str> = Set.new()
+    let s0 = mk_test_cf("Surface", 2u32, 1u32, 1u64, ["modifier", "content"])
+    let s1 = mk_test_cf("Surface", 3u32, 1u32, 2u64, ["onClick", "modifier", "content"])
+    let s2 = mk_test_cf("Surface", 4u32, 1u32, 4u64, ["selected", "onClick", "modifier", "content"])
+    let s3 = mk_test_cf("Surface", 4u32, 1u32, 4u64, ["checked", "onCheckedChange", "modifier", "content"])
+    let n0 = pick_compose_name(used_surf, s0, ns.android.metadata.Signature { params: [t_mod(), t_fn(2u32)], ret: .None })
+    used_surf.insert(n0.clone())
+    let n1 = pick_compose_name(used_surf, s1, ns.android.metadata.Signature { params: [t_fn(0u32), t_mod(), t_fn(2u32)], ret: .None })
+    used_surf.insert(n1.clone())
+    let n2 = pick_compose_name(used_surf, s2, ns.android.metadata.Signature { params: [t_bool(), t_fn(0u32), t_mod(), t_fn(2u32)], ret: .None })
+    used_surf.insert(n2.clone())
+    let n3 = pick_compose_name(used_surf, s3, ns.android.metadata.Signature { params: [t_bool(), t_fn(1u32), t_mod(), t_fn(2u32)], ret: .None })
+    assert n0 == "surface"
+    assert n1 == "surface_on_click"
+    assert n2 == "surface_selected"
+    assert n3 == "surface_checked"
+
+    // Box overloads: content Box beats modifier-only Box
+    let box_content = mk_test_cand(
+        "Box",
+        "(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function3;)V",
+        [t_mod(), t_fn(3u32)],
+        mk_test_cf("Box", 2u32, 1u32, 1u64, ["modifier", "content"]),
+    )
+    let box_empty = mk_test_cand(
+        "Box",
+        "(Landroidx/compose/ui/Modifier;)V",
+        [t_mod()],
+        mk_test_cf("Box", 1u32, 0u32, 0u64, ["modifier"]),
+    )
+    assert compare_compose_candidates(box_content, box_empty) == .Less
+    let used_box: Set<str> = Set.new()
+    let b0 = pick_compose_name(used_box, box_content.fact, box_content.info.signature)
+    used_box.insert(b0.clone())
+    let b1 = pick_compose_name(used_box, box_empty.fact, box_empty.info.signature)
+    assert b0 == "box_"
+    assert b1 == "box_modifier"
+
+    // Slider(value, onValueChange) beats Slider(state)
+    let slider_val = mk_test_cand(
+        "Slider",
+        "(FLkotlin/jvm/functions/Function1;)V",
+        [t_float(), t_fn(1u32)],
+        mk_test_cf("Slider", 2u32, 1u32, 4u64, ["value", "onValueChange"]),
+    )
+    let slider_st = mk_test_cand(
+        "Slider",
+        "(Landroidx/compose/material3/SliderState;)V",
+        [mk_test_cls("androidx/compose/material3/SliderState", "SliderState")],
+        mk_test_cf("Slider", 1u32, 1u32, 2u64, ["state"]),
+    )
+    assert compare_compose_candidates(slider_val, slider_st) == .Less
+    let used_sl: Set<str> = Set.new()
+    let sl0 = pick_compose_name(used_sl, slider_val.fact, slider_val.info.signature)
+    used_sl.insert(sl0.clone())
+    let sl1 = pick_compose_name(used_sl, slider_st.fact, slider_st.info.signature)
+    assert sl0 == "slider"
+    assert sl1 == "slider_state"
+
+    // AnimatedVisibility(visible: bool) beats visibleState and RowScope receiver
+    let av_bool = mk_test_cand(
+        "AnimatedVisibility",
+        "(ZLkotlin/jvm/functions/Function3;)V",
+        [t_bool(), t_fn(3u32)],
+        mk_test_cf("AnimatedVisibility", 2u32, 1u32, 4u64, ["visible", "content"]),
+    )
+    let av_state = mk_test_cand(
+        "AnimatedVisibility",
+        "(Landroidx/compose/animation/core/MutableTransitionState;Lkotlin/jvm/functions/Function3;)V",
+        [mk_test_cls("androidx/compose/animation/core/MutableTransitionState", "MutableTransitionState"), t_fn(3u32)],
+        mk_test_cf("AnimatedVisibility", 2u32, 1u32, 4u64, ["visibleState", "content"]),
+    )
+    let av_row = mk_test_cand(
+        "AnimatedVisibility",
+        "(Landroidx/compose/foundation/layout/RowScope;ZLkotlin/jvm/functions/Function3;)V",
+        [mk_test_cls("androidx/compose/foundation/layout/RowScope", "RowScope"), t_bool(), t_fn(3u32)],
+        mk_test_cf("AnimatedVisibility", 3u32, 1u32, 8u64, ["receiver", "visible", "content"]),
+    )
+    assert compare_compose_candidates(av_bool, av_state) == .Less
+    assert compare_compose_candidates(av_state, av_row) == .Less
+    let used_av: Set<str> = Set.new()
+    let a0 = pick_compose_name(used_av, av_bool.fact, av_bool.info.signature)
+    used_av.insert(a0.clone())
+    let a1 = pick_compose_name(used_av, av_state.fact, av_state.info.signature)
+    used_av.insert(a1.clone())
+    let a2 = pick_compose_name(used_av, av_row.fact, av_row.info.signature)
+    assert a0 == "animated_visibility"
+    assert a1 == "animated_visibility_visible_state"
+    assert a2 == "animated_visibility_row_scope"
+
+    // KotlinAlias naming: PaddingKt.padding + DrawScope.draw_path(color) vs draw_path_brush
+    let used_pad: Set<str> = Set.new()
+    let pad_all = ns.android.metadata.KotlinAliasFact {
+        is_static: true, jvm_name: "padding-3ABfNKs", jvm_desc: "", kotlin_name: "padding",
+        param_names: ["receiver", "all"],
+    }
+    let pad_hv = ns.android.metadata.KotlinAliasFact {
+        is_static: true, jvm_name: "padding-VpY3zN4", jvm_desc: "", kotlin_name: "padding",
+        param_names: ["receiver", "horizontal", "vertical"],
+    }
+    let p0 = pick_alias_name(used_pad, pad_all, ns.android.metadata.Signature { params: [t_mod(), t_float()], ret: .None }, .None)
+    used_pad.insert(p0.clone())
+    let p1 = pick_alias_name(used_pad, pad_hv, ns.android.metadata.Signature { params: [t_mod(), t_float(), t_float()], ret: .None }, .Some(["Landroidx/compose/ui/Modifier;", "F"]))
+    assert p0 == "padding"
+    assert p1 == "padding_horizontal_vertical"
+
+    let used_draw: Set<str> = Set.new()
+    let dp_col = ns.android.metadata.KotlinAliasFact {
+        is_static: false, jvm_name: "drawPath-LG529CI", jvm_desc: "", kotlin_name: "drawPath",
+        param_names: ["path", "color", "alpha"],
+    }
+    let dp_br = ns.android.metadata.KotlinAliasFact {
+        is_static: false, jvm_name: "drawPath-GBMwjPU", jvm_desc: "", kotlin_name: "drawPath",
+        param_names: ["path", "brush", "alpha"],
+    }
+    let d0 = pick_alias_name(used_draw, dp_col, ns.android.metadata.Signature { params: [mk_test_cls("androidx/compose/ui/graphics/Path", "Path"), t_long(), t_float()], ret: .None }, .None)
+    used_draw.insert(d0.clone())
+    let d1 = pick_alias_name(used_draw, dp_br, ns.android.metadata.Signature { params: [mk_test_cls("androidx/compose/ui/graphics/Path", "Path"), mk_test_cls("androidx/compose/ui/graphics/Brush", "Brush"), t_float()], ret: .None }, .Some(["Landroidx/compose/ui/graphics/Path;", "J", "F"]))
+    assert d0 == "draw_path"
+    assert d1 == "draw_path_brush"
 }
 
 

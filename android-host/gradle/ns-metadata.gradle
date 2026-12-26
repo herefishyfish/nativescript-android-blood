@@ -449,7 +449,19 @@ abstract class GenerateNsMetadata extends DefaultTask {
                             def kmFn = matchKmFunction(kmFuncs, m.name, argDescs, false)
                             String kotlinName = kmFn != null ? kmFn.getName() : stripMangleSuffix(m.name)
                             if (kotlinName != m.name) {
-                                w.write("KA\t${reader.className}\t${isStatic ? 1 : 0}\t${m.name}\t${m.desc}\t${kotlinName}\n")
+                                def paramNames = new ArrayList<String>()
+                                if (kmFn != null) {
+                                    int extOffset = kmFn.getReceiverParameterType() != null ? 1 : 0
+                                    if (extOffset == 1 && argDescs.size() > 0) paramNames.add('receiver')
+                                    def vps = kmFn.getValueParameters()
+                                    for (int i = 0; i < vps.size(); i++) {
+                                        int jIdx = i + extOffset
+                                        if (jIdx < argDescs.size()) {
+                                            paramNames.add(vps.get(i).getName())
+                                        }
+                                    }
+                                }
+                                w.write("KA\t${reader.className}\t${isStatic ? 1 : 0}\t${m.name}\t${m.desc}\t${kotlinName}\t${paramNames.join(',')}\n")
                             }
                         }
                     }

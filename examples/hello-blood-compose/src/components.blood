@@ -26,10 +26,10 @@ pub fn draw_hairline_rule(
     )?
     androidx.compose.material3.SurfaceKt.surface(
         EmptyContent {}.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(line_mod),
             color: .Some(color),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -53,11 +53,11 @@ pub fn draw_blood_stamp(
     }
     androidx.compose.material3.SurfaceKt.surface(
         BloodStampBody { label: label.clone(), fg_color, fonts }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             shape: .Some(shape),
             color: .Some(bg_color),
             border: bdr,
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -75,21 +75,21 @@ pub fn BloodStampBody.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         base_mod,
         7.0f32,
         3.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         me.label,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(padded),
             color: .Some(me.fg_color),
             font_size: .Some(sp(10.5f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(0.9f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -105,7 +105,7 @@ pub fn draw_blood_top_bar(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let bar_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let bar_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         16.0f32,
         12.0f32,
@@ -121,11 +121,11 @@ pub fn draw_blood_top_bar(
             title: title.clone(),
             tag: tag.clone(),
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(bar_mod),
             horizontal_arrangement: .Some(space_between),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -156,9 +156,9 @@ pub fn TopBarRowContent.call(
             back_route: me.back_route,
             title: me.title.clone(),
         }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -189,14 +189,14 @@ pub fn TopBarLeftCluster.call(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let key_shape = sharp_shape(3.0f32)?
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+    androidx.compose.material3.SurfaceKt.surface_on_click(
         NavigateRouteClick { handles: me.handles, target: me.back_route }.into_java()?,
         BackKeyLabel { label: me.back_label.clone(), fonts: me.handles.fonts }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+        androidx.compose.material3.SurfaceOnClickOpts {
             shape: .Some(key_shape),
             color: .Some(col_surface_raised()),
             border: .Some(border_1dp(col_rule_strong())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+            ..androidx.compose.material3.SurfaceOnClickOpts.default()
         },
         composer,
     )?
@@ -208,13 +208,13 @@ pub fn TopBarLeftCluster.call(
 
     androidx.compose.material3.TextKt.text(
         me.title,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink()),
             font_size: .Some(sp(20.0f32)?),
             font_family: .Some(font_anton(me.handles.fonts)),
             letter_spacing: .Some(sp(1.0f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -231,21 +231,21 @@ pub fn BackKeyLabel.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         base_mod,
         10.0f32,
         6.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         me.label,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(padded),
             color: .Some(col_ink()),
             font_size: .Some(sp(11.5f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(0.8f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -275,14 +275,14 @@ pub fn draw_blood_key(
     let bg = if active { col_blood() } else { col_surface_raised() }
     let fg = if active { col_ground() } else { col_ink() }
     let bdr = if active { col_blood_kick() } else { col_rule_strong() }
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+    androidx.compose.material3.SurfaceKt.surface_on_click(
         on_click,
         BloodKeyBody { label: label.clone(), fg_color: fg, fonts }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+        androidx.compose.material3.SurfaceOnClickOpts {
             shape: .Some(shape),
             color: .Some(bg),
             border: .Some(border_1dp(bdr)?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+            ..androidx.compose.material3.SurfaceOnClickOpts.default()
         },
         composer,
     )?
@@ -300,21 +300,21 @@ pub fn BloodKeyBody.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         base_mod,
         12.0f32,
         8.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         me.label,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(padded),
             color: .Some(me.fg_color),
             font_size: .Some(sp(11.5f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(0.9f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -340,52 +340,52 @@ pub fn draw_corner_reticles(
     let butt = androidx.compose.ui.graphics.StrokeCap.Companion()?.get_butt()?
 
     // Top-left
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(pad, pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(pad + arm, pad)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(pad, pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(pad, pad + arm)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
     // Top-right
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad, pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad - arm, pad)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad, pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad, pad + arm)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
     // Bottom-left
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(pad, h - pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(pad + arm, h - pad)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(pad, h - pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(pad, h - pad - arm)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
     // Bottom-right
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad, h - pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad - arm, h - pad)?,
         stroke_w, butt, no_pe, 1.0f32, no_cf, src_over,
     )?
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         color,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad, h - pad)?,
         androidx.compose.ui.geometry.OffsetKt.offset(w - pad, h - pad - arm)?,
@@ -422,7 +422,7 @@ pub fn draw_ring_segments(
         let ny = cy + sin_f32(a) * radius
         let p0 = androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y)?
         let p1 = androidx.compose.ui.geometry.OffsetKt.offset(nx, ny)?
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             color, p0, p1, stroke_w, round_cap, no_pe, alpha, no_cf, src_over,
         )?
         prev_x = nx
@@ -472,7 +472,7 @@ pub fn draw_vector_blood_drop(
     )?
     path.close()?
 
-    ds.draw_path_path_long_float_draw_style_color_filter_int(
+    ds.draw_path(
         path, color, alpha, fill_style, no_cf, src_over,
     )?
 }
@@ -508,7 +508,7 @@ pub fn draw_dithered_droplet(
                 if !active {
                     // Ghosted unlit dot matrix matching beat-still.png inactive slots
                     if ((gx + gy) & 1i32) == 0i32 {
-                        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                        ds.draw_circle(
                             col_rule_strong(), dot_r * 0.72f32, pt, 0.55f32, fill_style, no_cf, src_over,
                         )?
                     }
@@ -526,7 +526,7 @@ pub fn draw_dithered_droplet(
                             col_blood_dim()
                         }
                         let rr = dot_r * (0.72f32 + 0.34f32 * lit)
-                        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                        ds.draw_circle(
                             col, rr, pt, 1.0f32, fill_style, no_cf, src_over,
                         )?
                     }
@@ -588,7 +588,7 @@ pub fn draw_beat_glyph(
                 let pt = androidx.compose.ui.geometry.OffsetKt.offset(px, py)?
                 if !active {
                     if ((gx + gy) & 1i32) == 0i32 {
-                        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                        ds.draw_circle(
                             col_rule_strong(), dot_r * 0.68f32, pt, 0.58f32, fill_style, no_cf, src_over,
                         )?
                     }
@@ -608,7 +608,7 @@ pub fn draw_beat_glyph(
                         } else {
                             col_blood_dim()
                         }
-                        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                        ds.draw_circle(
                             col, dot_r * (0.72f32 + 0.34f32 * shade), pt, 1.0f32, fill_style, no_cf, src_over,
                         )?
                     }

@@ -18,9 +18,9 @@ pub fn DemoSpringScreen.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoSpringColumn { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -46,16 +46,16 @@ pub fn DemoSpringColumn.call(
     )?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
         16.0f32,
         14.0f32,
     )?
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoSpringBody { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(body_mod),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -78,12 +78,12 @@ pub fn DemoSpringBody.call(
     let arena_mod = col_scope.weight(fill_w, 1.0f32, true)?
     androidx.compose.material3.SurfaceKt.surface(
         SpringArenaHost { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(arena_mod),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -93,12 +93,12 @@ pub fn DemoSpringBody.call(
     // 2. Damping Presets + Stiffness Slider
     androidx.compose.material3.SurfaceKt.surface(
         SpringTuningCard { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -108,10 +108,10 @@ pub fn DemoSpringBody.call(
     // 3. Compose Interruptible 5-Spring Morph Drawer (Color + Dp + Float + AnimatedVisibility)
     androidx.compose.material3.SurfaceKt.surface(
         SpringMorphDrawerHost { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             color: .Some(col_transparent()),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -132,7 +132,7 @@ pub fn SpringArenaHost.call(
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
 
     let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
-        androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
+        androidx.compose.animation.core.RememberInfiniteTransitionOpts.default(),
         composer,
     )?
     let linear = androidx.compose.animation.core.EasingKt.get_linear_easing()?
@@ -148,7 +148,7 @@ pub fn SpringArenaHost.call(
         0.0f32,
         10.0f32,
         spec,
-        androidx.compose.animation.core.InfiniteTransitionKt_AnimateFloatOpts.default(),
+        androidx.compose.animation.core.AnimateFloatOpts.default(),
         composer,
     )?
     let clock_global = ns.android.runtime.Jni.new_global_ref(clock_state.as_raw())?
@@ -160,14 +160,14 @@ pub fn SpringArenaHost.call(
         SpringArenaTouch { handles: me.handles }.into_java()?,
     )?
 
-    androidx.compose.foundation.layout.BoxKt.box__function3(
+    androidx.compose.foundation.layout.BoxKt.box_(
         SpringArenaBoxInner {
             clock_raw: clock_global.raw,
             handles: me.handles,
         }.into_java()?,
-        androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts {
+        androidx.compose.foundation.layout.BoxOpts {
             modifier: .Some(touch_mod),
-            ..androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts.default()
+            ..androidx.compose.foundation.layout.BoxOpts.default()
         },
         composer,
     )?
@@ -197,7 +197,7 @@ pub fn SpringArenaBoxInner.call(
     )?
 
     let tl = androidx.compose.ui.Alignment.Companion()?.get_top_start()?
-    let tl_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let tl_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         box_scope.align(base_mod, tl)?,
         14.0f32,
         12.0f32,
@@ -205,14 +205,14 @@ pub fn SpringArenaBoxInner.call(
     let throws = androidx.compose.runtime.MutableIntState.from_raw(me.handles.spring_throws_raw).get_int_value()?
     androidx.compose.material3.TextKt.text(
         "DRAG & FLING PUCK · THROWS ${format_pad3(throws)}",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(tl_mod),
             color: .Some(col_ink_3()),
             font_size: .Some(sp(10.0f32)?),
             font_family: .Some(font_mono_med(me.handles.fonts)),
             letter_spacing: .Some(sp(0.9f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -323,13 +323,13 @@ pub fn SpringArenaDraw.call(
     draw_corner_reticles(ds, w, h, 14.0f32, 16.0f32, if dragging { col_blood() } else { col_rule_strong() }, 2.5f32)?
 
     // Center origin crosshair + calibration rings
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         col_rule(),
         androidx.compose.ui.geometry.OffsetKt.offset(cx, 24.0f32)?,
         androidx.compose.ui.geometry.OffsetKt.offset(cx, h - 24.0f32)?,
         1.5f32, butt, no_pe, 0.7f32, no_cf, src_over,
     )?
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+    ds.draw_line(
         col_rule(),
         androidx.compose.ui.geometry.OffsetKt.offset(24.0f32, cy)?,
         androidx.compose.ui.geometry.OffsetKt.offset(w - 24.0f32, cy)?,
@@ -360,7 +360,7 @@ pub fn SpringArenaDraw.call(
             let side = if i == coils { 0.0f32 } else if (i % 2i32) == 0i32 { 1.0f32 } else { -1.0f32 }
             let tx = cx + dx * t + nx * amp * side
             let ty = cy + dy * t + ny * amp * side
-            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+            ds.draw_line(
                 tether_col,
                 androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y)?,
                 androidx.compose.ui.geometry.OffsetKt.offset(tx, ty)?,
@@ -376,7 +376,7 @@ pub fn SpringArenaDraw.call(
     let vmag = sqrt_f32(svx * svx + svy * svy)
     if vmag > 30.0f32 {
         let vscale = min_f32(vmag * 0.045f32, 90.0f32) / vmag
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_ink_rim(),
             androidx.compose.ui.geometry.OffsetKt.offset(px, py)?,
             androidx.compose.ui.geometry.OffsetKt.offset(px + svx * vscale, py + svy * vscale)?,
@@ -385,13 +385,13 @@ pub fn SpringArenaDraw.call(
     }
 
     // Anchor node at origin
-    ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+    ds.draw_circle(
         col_ink_2(), 5.0f32, androidx.compose.ui.geometry.OffsetKt.offset(cx, cy)?, 1.0f32, fill_style, no_cf, src_over,
     )?
 
     // Specimen Puck (bordered obsidian square-rounded badge with crimson core droplet)
     let puck_r = 44.0f32 + tension * 6.0f32
-    ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+    ds.draw_circle(
         col_blood(),
         puck_r * 1.45f32,
         androidx.compose.ui.geometry.OffsetKt.offset(px, py)?,
@@ -400,7 +400,7 @@ pub fn SpringArenaDraw.call(
         no_cf,
         src_over,
     )?
-    ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+    ds.draw_circle(
         if dragging { col_blood_trace() } else { col_surface_raised() },
         puck_r,
         androidx.compose.ui.geometry.OffsetKt.offset(px, py)?,
@@ -428,7 +428,7 @@ pub fn SpringTuningCard.call(
     let stiff = androidx.compose.runtime.MutableFloatState.from_raw(me.handles.spring_stiff_raw).get_float_value()?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         12.0f32,
         10.0f32,
@@ -439,9 +439,9 @@ pub fn SpringTuningCard.call(
             preset,
             stiff,
         }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -465,10 +465,10 @@ pub fn SpringTuningCol.call(
 
     androidx.compose.foundation.layout.RowKt.row(
         SpringPresetButtonsRow { handles: me.handles, preset: me.preset }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             horizontal_arrangement: .Some(space_between),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -478,23 +478,23 @@ pub fn SpringTuningCol.call(
     let k_int = (80.0f32 + me.stiff * 340.0f32 + 0.5f32).to_i32()
     androidx.compose.material3.TextKt.text(
         "STIFFNESS  k = $k_int N/m",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_2()),
             font_size: .Some(sp(11.0f32)?),
             font_family: .Some(font_mono_med(me.handles.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
 
-    androidx.compose.material3.SliderKt.slider_float_function1(
+    androidx.compose.material3.SliderKt.slider(
         me.stiff,
         OnSpringStiffChange { stiff_raw: me.handles.spring_stiff_raw }.into_java()?,
-        androidx.compose.material3.SliderKt_SliderFloatFunction1Opts {
+        androidx.compose.material3.SliderOpts {
             modifier: .Some(fill_w),
             colors: .Some(blood_slider_colors(composer)?),
-            ..androidx.compose.material3.SliderKt_SliderFloatFunction1Opts.default()
+            ..androidx.compose.material3.SliderOpts.default()
         },
         composer,
     )?
@@ -568,25 +568,25 @@ pub fn SpringMorphDrawerHost.call(
 
     let bg_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
         target_bg,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts {
+        androidx.compose.animation.AnimateColorAsStateOpts {
             animation_spec: .Some(smooth.as_animation_spec()),
-            ..androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default()
+            ..androidx.compose.animation.AnimateColorAsStateOpts.default()
         },
         composer,
     )?
     let bdr_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
         target_border,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts {
+        androidx.compose.animation.AnimateColorAsStateOpts {
             animation_spec: .Some(smooth.as_animation_spec()),
-            ..androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default()
+            ..androidx.compose.animation.AnimateColorAsStateOpts.default()
         },
         composer,
     )?
     let prog_state = androidx.compose.animation.core.AnimateAsStateKt.animate_float_as_state(
         target_prog,
-        androidx.compose.animation.core.AnimateAsStateKt_AnimateFloatAsStateOpts {
+        androidx.compose.animation.core.AnimateFloatAsStateOpts {
             animation_spec: .Some(bouncy.as_animation_spec()),
-            ..androidx.compose.animation.core.AnimateAsStateKt_AnimateFloatAsStateOpts.default()
+            ..androidx.compose.animation.core.AnimateFloatAsStateOpts.default()
         },
         composer,
     )?
@@ -596,7 +596,7 @@ pub fn SpringMorphDrawerHost.call(
     let progress = java.lang.Number.from_raw(prog_state.get_value()?.raw).float_value()?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+    androidx.compose.material3.SurfaceKt.surface_on_click(
         ToggleSpringDrawerClick {
             expanded_raw: me.handles.spring_expanded_raw,
             decor_raw: me.handles.decor_raw,
@@ -606,12 +606,12 @@ pub fn SpringMorphDrawerHost.call(
             progress,
             fonts: me.handles.fonts,
         }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+        androidx.compose.material3.SurfaceOnClickOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(bg_col),
             border: .Some(border_1dp(bdr_col)?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+            ..androidx.compose.material3.SurfaceOnClickOpts.default()
         },
         composer,
     )?
@@ -642,7 +642,7 @@ pub fn SpringMorphDrawerBody.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         14.0f32,
         12.0f32,
@@ -653,9 +653,9 @@ pub fn SpringMorphDrawerBody.call(
             progress: me.progress,
             fonts: me.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -684,13 +684,13 @@ pub fn SpringMorphDrawerCol.call(
     }
     androidx.compose.material3.TextKt.text(
         title,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(if me.is_expanded { col_blood_kick() } else { col_ink() }),
             font_size: .Some(sp(11.5f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(0.7f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -705,10 +705,10 @@ pub fn SpringMorphDrawerCol.call(
         composer,
     )?
 
-    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
+    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility(
         me.is_expanded,
         SpringDrawerDetails { fonts: me.fonts }.into_java()?,
-        androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
+        androidx.compose.animation.AnimatedVisibilityOpts.default(),
         composer,
     )?
 }
@@ -732,11 +732,11 @@ pub fn SpringBarDraw.call(
     let no_cf = androidx.compose.ui.graphics.ColorFilter.from_raw(0u64)
     let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
     let zero = androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, 0.0f32)?
-    ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+    ds.draw_rect(
         col_surface_bar(), zero, sz, 1.0f32, fill_style, no_cf, src_over,
     )?
     let bar_sz = androidx.compose.ui.geometry.SizeKt.size(w * clamp_f32(me.fraction, 0.05f32, 1.0f32), h)?
-    ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+    ds.draw_rect(
         col_blood(), zero, bar_sz, 1.0f32, fill_style, no_cf, src_over,
     )?
 }
@@ -752,18 +752,18 @@ pub fn SpringDrawerDetails.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_start_top_end_bottom(
         base_mod, 0.0f32, 10.0f32, 0.0f32, 0.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         "semi-implicit euler solver in pure arm64 blood paired with compose animateColorAsState, animateFloatAsState, and AnimatedVisibility.",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(padded),
             color: .Some(col_ink_2()),
             font_size: .Some(sp(11.0f32)?),
             font_family: .Some(font_mono(me.fonts)),
             line_height: .Some(sp(16.0f32)?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?

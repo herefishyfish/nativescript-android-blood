@@ -15,16 +15,16 @@ pub fn HomeScreen.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?,
         18.0f32,
         14.0f32,
     )?
     androidx.compose.foundation.layout.ColumnKt.column(
         HomeColumnContent { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -48,11 +48,11 @@ pub fn HomeColumnContent.call(
     // 1. Masthead: vector Blood droplet + towering Anton BLOOD wordmark + live tag
     androidx.compose.foundation.layout.RowKt.row(
         HomeMastheadRow { fonts: me.handles.fonts }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             horizontal_arrangement: .Some(space_between),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -65,10 +65,10 @@ pub fn HomeColumnContent.call(
     // 2. Signature blood-lang.org card.png tagline with solid crimson ink stamps
     androidx.compose.foundation.layout.RowKt.row(
         HomeStampStrip { fonts: me.handles.fonts }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -90,12 +90,12 @@ pub fn HomeColumnContent.call(
     let chamber_shape = sharp_shape(4.0f32)?
     androidx.compose.material3.SurfaceKt.surface(
         HomeChamberHost { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(chamber_mod),
             shape: .Some(chamber_shape),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -108,12 +108,12 @@ pub fn HomeColumnContent.call(
     // 4. Compact telemetry & quick pulse strip directly under the Ink Chamber
     androidx.compose.material3.SurfaceKt.surface(
         HomePulseBar { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_surface()),
             border: .Some(border_1dp(col_rule())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -125,15 +125,15 @@ pub fn HomeColumnContent.call(
 
     // 5. Bottom Anchor: Solid Crimson MORE EXAMPLES button
     let cta_mod = androidx.compose.foundation.layout.SizeKt.height(fill_w, 56.0f32)?
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+    androidx.compose.material3.SurfaceKt.surface_on_click(
         NavigateRouteClick { handles: me.handles, target: ROUTE_EXAMPLES }.into_java()?,
         HomeMoreExamplesButtonBody { fonts: me.handles.fonts }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+        androidx.compose.material3.SurfaceOnClickOpts {
             modifier: .Some(cta_mod),
             shape: .Some(sharp_shape(4.0f32)?),
             color: .Some(col_blood()),
             border: .Some(border_1dp(col_blood_kick())?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+            ..androidx.compose.material3.SurfaceOnClickOpts.default()
         },
         composer,
     )?
@@ -152,18 +152,18 @@ pub fn HomeMastheadRow.call(
     let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
     androidx.compose.foundation.layout.RowKt.row(
         HomeLogoLockup { fonts: me.fonts }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
 
     androidx.compose.foundation.layout.ColumnKt.column(
         HomeMetaRight { fonts: me.fonts }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             horizontal_alignment: .Some(androidx.compose.ui.Alignment.Companion()?.get_end()?),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -180,7 +180,7 @@ pub fn HomeLogoLockup.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let drop_mod = androidx.compose.foundation.layout.SizeKt.size_modifier_float_float(base_mod, 32.0f32, 42.0f32)?
+    let drop_mod = androidx.compose.foundation.layout.SizeKt.size_width_height(base_mod, 32.0f32, 42.0f32)?
     androidx.compose.foundation.CanvasKt.canvas(
         drop_mod,
         MastheadDropDraw {}.into_java()?,
@@ -194,14 +194,14 @@ pub fn HomeLogoLockup.call(
 
     androidx.compose.material3.TextKt.text(
         "BLOOD",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_blood()),
             font_size: .Some(sp(42.0f32)?),
             font_family: .Some(font_anton(me.fonts)),
             letter_spacing: .Some(sp(1.5f32)?),
             line_height: .Some(sp(42.0f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -233,25 +233,25 @@ pub fn HomeMetaRight.call(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.TextKt.text(
         "ANOMALY / BLOOD",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_2()),
             font_size: .Some(sp(10.0f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(1.2f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
     androidx.compose.material3.TextKt.text(
         "ANDROID ARM64 · LIVE",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_3()),
             font_size: .Some(sp(9.5f32)?),
             font_family: .Some(font_mono(me.fonts)),
             letter_spacing: .Some(sp(0.8f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -291,7 +291,7 @@ pub fn HomeChamberHost.call(
 
     // 10-second linear clock ticking at Choreographer rate (60-90Hz), read ONLY in DrawScope!
     let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
-        androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
+        androidx.compose.animation.core.RememberInfiniteTransitionOpts.default(),
         composer,
     )?
     let linear = androidx.compose.animation.core.EasingKt.get_linear_easing()?
@@ -307,7 +307,7 @@ pub fn HomeChamberHost.call(
         0.0f32,
         10.0f32,
         spec,
-        androidx.compose.animation.core.InfiniteTransitionKt_AnimateFloatOpts.default(),
+        androidx.compose.animation.core.AnimateFloatOpts.default(),
         composer,
     )?
     let clock_global = ns.android.runtime.Jni.new_global_ref(clock_state.as_raw())?
@@ -323,16 +323,16 @@ pub fn HomeChamberHost.call(
         }.into_java()?,
     )?
 
-    androidx.compose.foundation.layout.BoxKt.box__function3(
+    androidx.compose.foundation.layout.BoxKt.box_(
         HomeChamberBoxInner {
             clock_raw: clock_global.raw,
             sim_handle: me.handles.sim_handle,
             pulses_raw: me.handles.home_pulses_raw,
             fonts: me.handles.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts {
+        androidx.compose.foundation.layout.BoxOpts {
             modifier: .Some(touch_mod),
-            ..androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts.default()
+            ..androidx.compose.foundation.layout.BoxOpts.default()
         },
         composer,
     )?
@@ -420,42 +420,42 @@ pub fn HomeChamberBoxInner.call(
 
     // Subtle top-left specimen label overlaid inside the chamber
     let tl = androidx.compose.ui.Alignment.Companion()?.get_top_start()?
-    let tl_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let tl_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         box_scope.align(base_mod, tl)?,
         14.0f32,
         12.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         "00 / INK CHAMBER · TOUCH OR DRAG",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(tl_mod),
             color: .Some(col_ink_3()),
             font_size: .Some(sp(10.0f32)?),
             font_family: .Some(font_mono_med(me.fonts)),
             letter_spacing: .Some(sp(1.0f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
 
     // Bottom-right micro legend
     let br = androidx.compose.ui.Alignment.Companion()?.get_bottom_end()?
-    let br_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let br_mod = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         box_scope.align(base_mod, br)?,
         14.0f32,
         10.0f32,
     )?
     androidx.compose.material3.TextKt.text(
         "BAYER 4x4 · SPRING · ARM64",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(br_mod),
             color: .Some(col_ink_3()),
             font_size: .Some(sp(9.5f32)?),
             font_family: .Some(font_mono(me.fonts)),
             letter_spacing: .Some(sp(0.8f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -526,7 +526,7 @@ pub fn HomeChamberDraw.call(
     let gx = 1i32
     while gx < cols {
         let x = w * (gx.to_f32() / cols.to_f32())
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_grid_faint(),
             androidx.compose.ui.geometry.OffsetKt.offset(x, 0.0f32)?,
             androidx.compose.ui.geometry.OffsetKt.offset(x, h)?,
@@ -538,7 +538,7 @@ pub fn HomeChamberDraw.call(
     let gy = 1i32
     while gy < rows {
         let y = h * (gy.to_f32() / rows.to_f32())
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_grid_faint(),
             androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, y)?,
             androidx.compose.ui.geometry.OffsetKt.offset(w, y)?,
@@ -575,32 +575,32 @@ pub fn HomeChamberDraw.call(
     let drop_x = cx + dx * (w * 0.34f32)
     let drop_y = cy + dy * (h * 0.34f32)
     if abs_f32(dx) > 0.008f32 || abs_f32(dy) > 0.008f32 {
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_blood_dim(),
             androidx.compose.ui.geometry.OffsetKt.offset(cx, cy)?,
             androidx.compose.ui.geometry.OffsetKt.offset(drop_x, drop_y)?,
             2.5f32, butt, no_pe, 0.9f32, no_cf, src_over,
         )?
-        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+        ds.draw_circle(
             col_rule_strong(), 4.5f32, androidx.compose.ui.geometry.OffsetKt.offset(cx, cy)?, 1.0f32, fill_style, no_cf, src_over,
         )?
     }
 
     if touching {
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_blood_dim(),
             androidx.compose.ui.geometry.OffsetKt.offset(tx, 14.0f32)?,
             androidx.compose.ui.geometry.OffsetKt.offset(tx, h - 14.0f32)?,
             1.5f32, butt, no_pe, 0.75f32, no_cf, src_over,
         )?
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+        ds.draw_line(
             col_blood_dim(),
             androidx.compose.ui.geometry.OffsetKt.offset(14.0f32, ty)?,
             androidx.compose.ui.geometry.OffsetKt.offset(w - 14.0f32, ty)?,
             1.5f32, butt, no_pe, 0.75f32, no_cf, src_over,
         )?
         draw_ring_segments(ds, tx, ty, 24.0f32, 24i32, col_blood_kick(), 2.2f32, 0.9f32)?
-        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+        ds.draw_circle(
             col_ink(), 4.0f32, androidx.compose.ui.geometry.OffsetKt.offset(tx, ty)?, 1.0f32, fill_style, no_cf, src_over,
         )?
     }
@@ -609,13 +609,13 @@ pub fn HomeChamberDraw.call(
     let energy = clamp_f32(beat_punch * 0.50f32 + (if touching { 0.45f32 } else { 0.0f32 }), 0.0f32, 1.0f32)
     let drop_rad = min_dim * (0.225f32 + beat_punch * 0.015f32 + (if touching { 0.016f32 } else { 0.0f32 }))
     let halo_pt = androidx.compose.ui.geometry.OffsetKt.offset(drop_x, drop_y + drop_rad * 0.14f32)?
-    ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+    ds.draw_circle(
         col_blood(), drop_rad * 1.48f32, halo_pt, 0.035f32 + energy * 0.03f32, fill_style, no_cf, src_over,
     )?
-    ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+    ds.draw_circle(
         col_blood(), drop_rad * 1.05f32, halo_pt, 0.055f32 + energy * 0.04f32, fill_style, no_cf, src_over,
     )?
-    ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+    ds.draw_circle(
         col_blood(), drop_rad * 0.68f32, halo_pt, 0.075f32 + energy * 0.05f32, fill_style, no_cf, src_over,
     )?
     draw_dithered_droplet(ds, drop_x, drop_y, drop_rad, 13i32, true, energy)?
@@ -654,7 +654,7 @@ pub fn HomePulseBar.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         14.0f32,
         10.0f32,
@@ -664,11 +664,11 @@ pub fn HomePulseBar.call(
 
     androidx.compose.foundation.layout.RowKt.row(
         HomePulseBarRow { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(padded),
             horizontal_arrangement: .Some(space_between),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -689,15 +689,15 @@ pub fn HomePulseBarRow.call(
 
     androidx.compose.foundation.layout.ColumnKt.column(
         HomePulseReadout { pulses, fonts: me.handles.fonts }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default(),
+        androidx.compose.foundation.layout.ColumnOpts.default(),
         composer,
     )?
 
     androidx.compose.foundation.layout.RowKt.row(
         HomePulseButtons { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -716,25 +716,25 @@ pub fn HomePulseReadout.call(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.TextKt.text(
         "INK PULSES",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ink_3()),
             font_size: .Some(sp(9.5f32)?),
             font_family: .Some(font_mono_med(me.fonts)),
             letter_spacing: .Some(sp(1.0f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
     androidx.compose.material3.TextKt.text(
         format_pad3(me.pulses),
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(if me.pulses > 0i32 { col_blood_kick() } else { col_ink() }),
             font_size: .Some(sp(20.0f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             letter_spacing: .Some(sp(1.2f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -847,7 +847,7 @@ pub fn HomeMoreExamplesButtonBody.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?,
         18.0f32,
         0.0f32,
@@ -857,11 +857,11 @@ pub fn HomeMoreExamplesButtonBody.call(
 
     androidx.compose.foundation.layout.RowKt.row(
         HomeMoreExamplesRow { fonts: me.fonts }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(padded),
             horizontal_arrangement: .Some(space_between),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -879,13 +879,13 @@ pub fn HomeMoreExamplesRow.call(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     androidx.compose.material3.TextKt.text(
         "MORE EXAMPLES",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(col_ground()),
             font_size: .Some(sp(20.0f32)?),
             font_family: .Some(font_anton(me.fonts)),
             letter_spacing: .Some(sp(1.6f32)?),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?

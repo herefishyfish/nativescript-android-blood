@@ -67,9 +67,9 @@ pub fn DemoSymbolsScreen.call(
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     androidx.compose.foundation.layout.ColumnKt.column(
         DemoSymbolsColumn { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -100,10 +100,10 @@ pub fn DemoSymbolsColumn.call(
     // Filter + selection telemetry strip
     androidx.compose.material3.SurfaceKt.surface(
         SymbolsControlBar { handles: me.handles }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+        androidx.compose.material3.SurfaceOpts {
             modifier: .Some(fill_w),
             color: .Some(col_surface()),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+            ..androidx.compose.material3.SurfaceOpts.default()
         },
         composer,
     )?
@@ -117,11 +117,11 @@ pub fn DemoSymbolsColumn.call(
 
     androidx.compose.foundation.lazy.LazyDslKt.lazy_column(
         SymbolsLazyDsl { handles: me.handles, filter }.into_java()?,
-        androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts {
+        androidx.compose.foundation.lazy.LazyColumnOpts {
             modifier: .Some(list_mod),
             content_padding: .Some(content_pad),
             vertical_arrangement: .Some(spacing),
-            ..androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts.default()
+            ..androidx.compose.foundation.lazy.LazyColumnOpts.default()
         },
         composer,
     )?
@@ -140,7 +140,7 @@ pub fn SymbolsControlBar.call(
     let sel = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sym_selected_raw).get_int_value()?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         14.0f32,
         10.0f32,
@@ -151,9 +151,9 @@ pub fn SymbolsControlBar.call(
             filter,
             sel,
         }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -177,10 +177,10 @@ pub fn SymbolsControlCol.call(
 
     androidx.compose.foundation.layout.RowKt.row(
         SymbolsFilterButtonsRow { handles: me.handles, filter: me.filter }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             horizontal_arrangement: .Some(space_between),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -195,12 +195,12 @@ pub fn SymbolsControlCol.call(
     }
     androidx.compose.material3.TextKt.text(
         status,
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(if me.sel >= 0i32 { col_blood_kick() } else { col_ink_3() }),
             font_size: .Some(sp(10.5f32)?),
             font_family: .Some(font_mono(me.handles.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -281,19 +281,19 @@ pub fn SymRowRenderer.call(
     let target_bdr = if is_selected { col_blood() } else { col_rule() }
     let bg_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
         target_bg,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default(),
+        androidx.compose.animation.AnimateColorAsStateOpts.default(),
         composer,
     )?
     let bdr_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
         target_bdr,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default(),
+        androidx.compose.animation.AnimateColorAsStateOpts.default(),
         composer,
     )?
     let bg_col = androidx.compose.ui.graphics.Color.from_raw(bg_state.get_value()?.raw).get_value()?
     let bdr_col = androidx.compose.ui.graphics.Color.from_raw(bdr_state.get_value()?.raw).get_value()?
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+    androidx.compose.material3.SurfaceKt.surface_on_click(
         SymRowClick {
             selected_raw: me.handles.sym_selected_raw,
             decor_raw: me.handles.decor_raw,
@@ -304,12 +304,12 @@ pub fn SymRowRenderer.call(
             is_selected,
             fonts: me.handles.fonts,
         }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+        androidx.compose.material3.SurfaceOnClickOpts {
             modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
             shape: .Some(sharp_shape(3.0f32)?),
             color: .Some(bg_col),
             border: .Some(border_1dp(bdr_col)?),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+            ..androidx.compose.material3.SurfaceOnClickOpts.default()
         },
         composer,
     )?
@@ -341,7 +341,7 @@ pub fn SymRowBody.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
         androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
         12.0f32,
         11.0f32,
@@ -352,9 +352,9 @@ pub fn SymRowBody.call(
             is_selected: me.is_selected,
             fonts: me.fonts,
         }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+        androidx.compose.foundation.layout.ColumnOpts {
             modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
         },
         composer,
     )?
@@ -379,11 +379,11 @@ pub fn SymRowCol.call(
 
     androidx.compose.foundation.layout.RowKt.row(
         SymRowHeader { idx: me.idx, is_selected: me.is_selected, fonts: me.fonts }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
+        androidx.compose.foundation.layout.RowOpts {
             modifier: .Some(fill_w),
             horizontal_arrangement: .Some(space_between),
             vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+            ..androidx.compose.foundation.layout.RowOpts.default()
         },
         composer,
     )?
@@ -399,10 +399,10 @@ pub fn SymRowCol.call(
         composer,
     )?
 
-    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
+    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility(
         me.is_selected,
         SymRowDetail { idx: me.idx, fonts: me.fonts }.into_java()?,
-        androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
+        androidx.compose.animation.AnimatedVisibilityOpts.default(),
         composer,
     )?
 }
@@ -427,12 +427,12 @@ pub fn SymRowHeader.call(
 
     androidx.compose.material3.TextKt.text(
         symbol_name(me.idx),
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             color: .Some(if me.is_selected { col_ink() } else { col_ink_rim() }),
             font_size: .Some(sp(12.5f32)?),
             font_family: .Some(font_mono_bold(me.fonts)),
             max_lines: .Some(1i32),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
@@ -459,11 +459,11 @@ pub fn SymCostBarDraw.call(
     let no_cf = androidx.compose.ui.graphics.ColorFilter.from_raw(0u64)
     let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
     let zero = androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, 0.0f32)?
-    ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+    ds.draw_rect(
         col_surface_bar(), zero, sz, 1.0f32, fill_style, no_cf, src_over,
     )?
     let bar_sz = androidx.compose.ui.geometry.SizeKt.size(w * clamp_f32(me.fraction, 0.08f32, 1.0f32), h)?
-    ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+    ds.draw_rect(
         if me.is_selected { col_blood_kick() } else { col_blood() },
         zero, bar_sz, 1.0f32, fill_style, no_cf, src_over,
     )?
@@ -481,7 +481,7 @@ pub fn SymRowDetail.call(
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_start_top_end_bottom(
         base_mod, 0.0f32, 9.0f32, 0.0f32, 0.0f32,
     )?
     let num = me.idx + 1i32
@@ -489,13 +489,13 @@ pub fn SymRowDetail.call(
     let eff = if (me.idx % 3i32) == 0i32 { "needs { Jni }" } else if (me.idx % 3i32) == 1i32 { "pure" } else { "lock-free atomic" }
     androidx.compose.material3.TextKt.text(
         "def #$num / 10000  |  $eff  |  ~0.${format_pad2(us)} ms  |  subcomposed on demand in LazyColumn",
-        androidx.compose.material3.TextKt_TextOpts {
+        androidx.compose.material3.TextOpts {
             modifier: .Some(padded),
             color: .Some(col_ink_2()),
             font_size: .Some(sp(10.5f32)?),
             font_family: .Some(font_mono(me.fonts)),
             line_height: .Some(sp(15.0f32)?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
+            ..androidx.compose.material3.TextOpts.default()
         },
         composer,
     )?
