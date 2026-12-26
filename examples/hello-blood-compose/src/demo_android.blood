@@ -526,8 +526,21 @@ pub fn FireVibrateClick.call(me: FireVibrateClick) needs { ns.android.runtime.Jn
         let svc = ctx.get_system_service("vibrator")?
         if svc.raw != 0u64 {
             let vib = android.os.Vibrator.from_raw(svc.raw)
-            let eff = android.os.VibrationEffect.create_one_shot(55i64, -1i32)?
-            vib.vibrate(eff)?
+            let eff = android.os.VibrationEffect.create_one_shot(70i64, 255i32)?
+            let played_v33 = try {
+                provide { android.api.Check33 } {
+                    let attrs = android.os.VibrationAttributes.create_for_usage(
+                        android.os.VibrationAttributes.USAGE_MEDIA()?
+                    )?
+                    vib.vibrate_vibration_effect_vibration_attributes(eff, attrs)?
+                    true
+                }
+            } catch {
+                _ => false,
+            }
+            if !played_v33 {
+                vib.vibrate(eff)?
+            }
         }
     } catch {
         _ => (),
