@@ -41,7 +41,7 @@ pub fn ExamplesScreenColumn.call(
         "<- HOME",
         ROUTE_HOME,
         "EXAMPLES",
-        "06 DEMOS",
+        "09 DEMOS",
         composer,
     )?
 
@@ -161,16 +161,66 @@ pub fn ExamplesListContent.call(
         ROUTE_SYMBOLS,
         composer,
     )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 18.0f32)?, composer)?
+
+    androidx.compose.material3.TextKt.text(
+        "NATIVESCRIPT METADATA · DIRECT ANDROID JNI",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_blood_kick()),
+            font_size: .Some(sp(10.0f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            letter_spacing: .Some(sp(1.1f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
 
     draw_example_card(
         me.handles,
         "06",
         "ANDROID.BLOOD",
-        "Direct NativeScript JNI: Build, Battery, Toast, AudioTrack & View",
+        "Build, Battery, Activity, AudioManager, Toast, Vibrator & View",
         "JNI API",
         5i32,
         ROUTE_ANDROID,
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+
+    draw_example_card(
+        me.handles,
+        "07",
+        "VIEWS.BLOOD",
+        "Classic Android LinearLayout weights, SeekBar, Switch & EditText",
+        "ANDROID UI",
+        6i32,
+        ROUTE_VIEWS,
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+
+    draw_example_card(
+        me.handles,
+        "08",
+        "SENSORS.BLOOD",
+        "Live SensorManager accelerometer spirit level & G-force meters",
+        "HARDWARE",
+        7i32,
+        ROUTE_SENSORS,
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+
+    draw_example_card(
+        me.handles,
+        "09",
+        "SYSTEM.BLOOD",
+        "SharedPreferences vault, AlertDialog, Clipboard & Share Intent",
+        "SERVICES",
+        8i32,
+        ROUTE_SYSTEM,
         composer,
     )?
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 16.0f32)?, composer)?
@@ -547,7 +597,7 @@ pub fn ExampleMiniGlyphDraw.call(
             )?
             b = b + 1u64
         }
-    } else {
+    } else if me.glyph_kind == 5i32 {
         // Native Android JNI chip icon (core square + pins)
         let pad = w * 0.28f32
         let core = w - pad * 2.0f32
@@ -574,5 +624,68 @@ pub fn ExampleMiniGlyphDraw.call(
             )?
             pin = pin + 1i32
         }
+    } else if me.glyph_kind == 6i32 {
+        // Classic Android LinearLayout weighted panes icon
+        ds.draw_rect(
+            col_rule_strong(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.14f32, h * 0.16f32)?,
+            androidx.compose.ui.geometry.SizeKt.size(w * 0.72f32, h * 0.18f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+        ds.draw_rect(
+            col_blood(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.14f32, h * 0.42f32)?,
+            androidx.compose.ui.geometry.SizeKt.size(w * 0.44f32, h * 0.42f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+        ds.draw_rect(
+            col_ink_2(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.64f32, h * 0.42f32)?,
+            androidx.compose.ui.geometry.SizeKt.size(w * 0.22f32, h * 0.42f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+    } else if me.glyph_kind == 7i32 {
+        // Accelerometer spirit level bullseye
+        let cx = w * 0.5f32
+        let cy = h * 0.5f32
+        draw_ring_segments(ds, cx, cy, w * 0.34f32, 24i32, col_rule_strong(), 2.2f32, 1.0f32)?
+        ds.draw_line(
+            col_rule(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.14f32, cy)?,
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.86f32, cy)?,
+            1.6f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+        )?
+        ds.draw_line(
+            col_rule(),
+            androidx.compose.ui.geometry.OffsetKt.offset(cx, h * 0.14f32)?,
+            androidx.compose.ui.geometry.OffsetKt.offset(cx, h * 0.86f32)?,
+            1.6f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+        )?
+        ds.draw_circle(
+            col_blood_kick(),
+            w * 0.13f32,
+            androidx.compose.ui.geometry.OffsetKt.offset(cx + w * 0.11f32, cy - h * 0.09f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+    } else {
+        // System services modal + vault icon
+        ds.draw_rect(
+            col_rule_strong(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.16f32, h * 0.18f32)?,
+            androidx.compose.ui.geometry.SizeKt.size(w * 0.68f32, h * 0.64f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+        ds.draw_rect(
+            col_ground(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.24f32, h * 0.28f32)?,
+            androidx.compose.ui.geometry.SizeKt.size(w * 0.52f32, h * 0.24f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+        ds.draw_rect(
+            col_blood(),
+            androidx.compose.ui.geometry.OffsetKt.offset(w * 0.44f32, h * 0.60f32)?,
+            androidx.compose.ui.geometry.SizeKt.size(w * 0.32f32, h * 0.14f32)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
     }
 }

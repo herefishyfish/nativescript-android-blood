@@ -14,6 +14,27 @@ pub fn EmptyContent.call(
     let _ = me
 }
 
+/// Converts any non-null Java Object / CharSequence reference to a Blood `str` via `Object.toString()`.
+pub fn java_obj_to_str(raw: u64) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if raw == 0u64 {
+        return ""
+    }
+    let s_raw = ns.android.runtime.Jni.call_obj(
+        ns.android.runtime.UNSLOTTED,
+        ns.android.runtime.UNSLOTTED,
+        "java/lang/Object",
+        raw,
+        "toString",
+        "()Ljava/lang/String;",
+        [],
+    )?
+    if s_raw == 0u64 {
+        return ""
+    }
+    defer ns.android.runtime.Jni.delete_local_ref(s_raw)
+    ns.android.runtime.Jni.read_string(s_raw)?
+}
+
 /// Renders a horizontal 1dp hairline rule (`#262626`).
 pub fn draw_hairline_rule(
     color: i64,

@@ -350,7 +350,7 @@ pub fn AndroidTelemetryCol.call(
     draw_telemetry_line("AudioManager", "music vol ${me.vol_cur} / ${me.vol_max}", me.fonts, composer)?
 }
 
-priv fn draw_telemetry_line(
+pub fn draw_telemetry_line(
     api_name: str,
     val_str: str,
     fonts: BloodFonts,

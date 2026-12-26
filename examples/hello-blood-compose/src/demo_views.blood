@@ -1,0 +1,485 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 07: VIEWS.BLOOD — Pure Classic Android View Layout Tree via JNI
+// Nested LinearLayouts with weights, GradientDrawable rounded cards,
+// SeekBar -> ProgressBar, Switch theme toggle, EditText + dynamic add_view /
+// remove_all_views log chips — zero Compose inside the native View tree.
+// ---------------------------------------------------------------------------
+
+priv fn dp_px(density: f32, dp: f32) -> i32 {
+    (dp * density + 0.5f32).to_i32()
+}
+
+priv fn make_blood_drawable(
+    bg_argb: i32,
+    stroke_argb: i32,
+    stroke_px: i32,
+    radius_px: f32,
+) -> android.graphics.drawable.GradientDrawable needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let gd = android.graphics.drawable.GradientDrawable.new()?
+    gd.set_color(bg_argb)?
+    gd.set_corner_radius(radius_px)?
+    if stroke_px > 0i32 {
+        gd.set_stroke(stroke_px, stroke_argb)?
+    }
+    gd
+}
+
+priv fn make_card_box(
+    ctx: android.content.Context,
+    density: f32,
+    bg_argb: i32,
+    border_argb: i32,
+) -> android.widget.LinearLayout needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let card = android.widget.LinearLayout.new(ctx)?
+    card.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    let pad_x = dp_px(density, 14.0f32)
+    let pad_y = dp_px(density, 12.0f32)
+    card.set_padding(pad_x, pad_y, pad_x, pad_y)?
+    let bg = make_blood_drawable(bg_argb, border_argb, dp_px(density, 1.0f32), density * 4.0f32)?
+    card.set_background(bg.as_drawable())?
+    let lp = android.widget.LinearLayout_LayoutParams.new_int_int(
+        android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?,
+        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,
+    )?
+    lp.set_margins(0i32, 0i32, 0i32, dp_px(density, 12.0f32))?
+    card.set_layout_params(lp.as_layout_params())?
+    card
+}
+
+priv fn make_mono_label(
+    ctx: android.content.Context,
+    tf: android.graphics.Typeface,
+    text: str,
+    size_sp: f32,
+    color_argb: i32,
+) -> android.widget.TextView needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let tv = android.widget.TextView.new(ctx)?
+    tv.set_text(text)?
+    tv.set_text_size(size_sp)?
+    tv.set_text_color(color_argb)?
+    if !tf.is_null() {
+        tv.set_typeface(tf)?
+    }
+    tv
+}
+
+priv fn make_blood_button(
+    ctx: android.content.Context,
+    tf: android.graphics.Typeface,
+    density: f32,
+    label: str,
+    primary: bool,
+) -> android.widget.Button needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let btn = android.widget.Button.new(ctx)?
+    btn.set_text(label)?
+    btn.set_text_size(11.5f32)?
+    let bg_col = if primary { 0xFFDC1F3Au32.to_i32() } else { 0xFF141416u32.to_i32() }
+    let bdr_col = if primary { 0xFFF4475Fu32.to_i32() } else { 0xFF3C3C44u32.to_i32() }
+    let txt_col = if primary { 0xFF090909u32.to_i32() } else { 0xFFF2F2F2u32.to_i32() }
+    btn.set_text_color(txt_col)?
+    if !tf.is_null() {
+        btn.set_typeface(tf)?
+    }
+    let gd = make_blood_drawable(bg_col, bdr_col, dp_px(density, 1.0f32), density * 3.0f32)?
+    btn.set_background(gd.as_drawable())?
+    btn.set_padding(dp_px(density, 14.0f32), dp_px(density, 8.0f32), dp_px(density, 14.0f32), dp_px(density, 8.0f32))?
+    btn.set_min_height(0i32)?
+    btn.set_minimum_height(0i32)?
+    btn
+}
+
+@java.lambda
+pub struct DemoViewsScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoViewsScreen.call(
+    me: DemoViewsScreen,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoViewsColumn { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoViewsColumn {
+    pub handles: AppHandles,
+}
+
+pub fn DemoViewsColumn.call(
+    me: DemoViewsColumn,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_top_bar(
+        me.handles,
+        "<- EXAMPLES",
+        ROUTE_EXAMPLES,
+        "VIEWS.BLOOD",
+        "ANDROID UI",
+        composer,
+    )?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_mod = col_scope.weight(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        1.0f32,
+        true,
+    )?
+
+    androidx.compose.ui.viewinterop.AndroidView_androidKt.android_view(
+        BuildClassicViewsTree { handles: me.handles }.into_java()?,
+        androidx.compose.ui.viewinterop.AndroidViewOpts {
+            modifier: .Some(fill_mod),
+            ..androidx.compose.ui.viewinterop.AndroidViewOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct BuildClassicViewsTree {
+    pub handles: AppHandles,
+}
+
+pub fn BuildClassicViewsTree.call(
+    me: BuildClassicViewsTree,
+    ctx: android.content.Context,
+) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let dm = ctx.get_resources()?.get_display_metrics()?
+    let density = dm.field_density()?
+    let assets = ctx.get_assets()?
+    let tf_mono = try { android.graphics.Typeface.create_from_asset(assets, "fonts/ibm_plex_mono_regular.ttf")? } catch { _ => android.graphics.Typeface.MONOSPACE()? }
+    let tf_bold = try { android.graphics.Typeface.create_from_asset(assets, "fonts/ibm_plex_mono_bold.ttf")? } catch { _ => android.graphics.Typeface.MONOSPACE()? }
+    let tf_anton = try { android.graphics.Typeface.create_from_asset(assets, "fonts/anton.ttf")? } catch { _ => tf_bold }
+
+    let scroll = android.widget.ScrollView.new(ctx)?
+    scroll.set_background_color(0xFF090909u32.to_i32())?
+
+    let root = android.widget.LinearLayout.new(ctx)?
+    root.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    let pad = dp_px(density, 16.0f32)
+    root.set_padding(pad, dp_px(density, 14.0f32), pad, dp_px(density, 28.0f32))?
+
+    // 1. Origin banner card (classic LinearLayout + GradientDrawable)
+    let banner = make_card_box(ctx, density, 0xFF200B11u32.to_i32(), 0xFF4B1A26u32.to_i32())?
+    let banner_tv = make_mono_label(
+        ctx,
+        tf_mono,
+        "100% CLASSIC android.widget LAYOUT TREE — LinearLayout weights, GradientDrawable borders, SeekBar, ProgressBar, Switch, EditText & dynamic add_view() built from Blood JNI.",
+        11.0f32,
+        0xFFF2F2F2u32.to_i32(),
+    )?
+    banner.add_view(banner_tv.as_view())?
+    root.add_view(banner.as_view())?
+
+    // 2. Weighted LinearLayout Grid + Switch Accent Toggle Card
+    let grid_card = make_card_box(ctx, density, 0xFF0E0E0Eu32.to_i32(), 0xFF262626u32.to_i32())?
+    let grid_hdr_row = android.widget.LinearLayout.new(ctx)?
+    grid_hdr_row.set_orientation(android.widget.LinearLayout.HORIZONTAL()?)?
+    grid_hdr_row.set_gravity(android.view_.Gravity.CENTER_VERTICAL()?)?
+
+    let grid_title = make_mono_label(ctx, tf_bold, "WEIGHTED LINEARLAYOUT + SWITCH", 11.0f32, 0xFFDC1F3Au32.to_i32())?
+    let title_lp = android.widget.LinearLayout_LayoutParams.new_int_int_float(
+        0i32,
+        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,
+        1.0f32,
+    )?
+    grid_title.set_layout_params(title_lp.as_layout_params())?
+    grid_hdr_row.add_view(grid_title.as_view())?
+
+    let accent_sw = android.widget.Switch.new(ctx)?
+    accent_sw.set_text("CRIMSON  ")?
+    accent_sw.set_text_color(0xFFA2A2A2u32.to_i32())?
+    accent_sw.set_text_size(10.5f32)?
+    accent_sw.set_typeface(tf_bold)?
+    accent_sw.set_checked(true)?
+    grid_hdr_row.add_view(accent_sw.as_view())?
+    grid_card.add_view(grid_hdr_row.as_view())?
+
+    // 3 weighted columns (weight 1 : 2 : 1)
+    let weight_row = android.widget.LinearLayout.new(ctx)?
+    weight_row.set_orientation(android.widget.LinearLayout.HORIZONTAL()?)?
+    let row_lp = android.widget.LinearLayout_LayoutParams.new_int_int(
+        android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?,
+        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,
+    )?
+    row_lp.set_margins(0i32, dp_px(density, 10.0f32), 0i32, 0i32)?
+    weight_row.set_layout_params(row_lp.as_layout_params())?
+
+    let col_a = make_mono_label(ctx, tf_anton, "1x", 22.0f32, 0xFFF2F2F2u32.to_i32())?
+    col_a.set_gravity(android.view_.Gravity.CENTER()?)?
+    col_a.set_padding(0i32, dp_px(density, 12.0f32), 0i32, dp_px(density, 12.0f32))?
+    col_a.set_background(make_blood_drawable(0xFF141416u32.to_i32(), 0xFF3C3C44u32.to_i32(), dp_px(density, 1.0f32), density * 3.0f32)?.as_drawable())?
+    let lp_a = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?, 1.0f32)?
+    lp_a.set_margins(0i32, 0i32, dp_px(density, 6.0f32), 0i32)?
+    col_a.set_layout_params(lp_a.as_layout_params())?
+
+    let col_b = make_mono_label(ctx, tf_anton, "2x WEIGHT", 22.0f32, 0xFF090909u32.to_i32())?
+    col_b.set_gravity(android.view_.Gravity.CENTER()?)?
+    col_b.set_padding(0i32, dp_px(density, 12.0f32), 0i32, dp_px(density, 12.0f32))?
+    col_b.set_background(make_blood_drawable(0xFFDC1F3Au32.to_i32(), 0xFFF4475Fu32.to_i32(), dp_px(density, 1.0f32), density * 3.0f32)?.as_drawable())?
+    let lp_b = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?, 2.0f32)?
+    lp_b.set_margins(0i32, 0i32, dp_px(density, 6.0f32), 0i32)?
+    col_b.set_layout_params(lp_b.as_layout_params())?
+
+    let col_c = make_mono_label(ctx, tf_anton, "1x", 22.0f32, 0xFFF2F2F2u32.to_i32())?
+    col_c.set_gravity(android.view_.Gravity.CENTER()?)?
+    col_c.set_padding(0i32, dp_px(density, 12.0f32), 0i32, dp_px(density, 12.0f32))?
+    col_c.set_background(make_blood_drawable(0xFF141416u32.to_i32(), 0xFF3C3C44u32.to_i32(), dp_px(density, 1.0f32), density * 3.0f32)?.as_drawable())?
+    let lp_c = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?, 1.0f32)?
+    col_c.set_layout_params(lp_c.as_layout_params())?
+
+    weight_row.add_view(col_a.as_view())?
+    weight_row.add_view(col_b.as_view())?
+    weight_row.add_view(col_c.as_view())?
+    grid_card.add_view(weight_row.as_view())?
+    root.add_view(grid_card.as_view())?
+
+    // Wire Switch listener to restyle the center tile + card border live
+    let sw_listener = ViewsAccentSwitch {
+        card_weak: grid_card.as_view().downgrade()?,
+        tile_weak: col_b.as_view().downgrade()?,
+        density,
+    }.into_java()?
+    accent_sw.set_on_checked_change_listener(sw_listener)?
+
+    // 3. SeekBar -> ProgressBar + Live Readout Card
+    let seek_card = make_card_box(ctx, density, 0xFF0E0E0Eu32.to_i32(), 0xFF262626u32.to_i32())?
+    let seek_title = make_mono_label(ctx, tf_bold, "SEEKBAR -> PROGRESSBAR (64%)", 11.0f32, 0xFFDC1F3Au32.to_i32())?
+    seek_card.add_view(seek_title.as_view())?
+
+    let no_attrs = android.util.AttributeSet.from_raw(0u64)
+    let prog = android.widget.ProgressBar.new_context_attribute_set_int(
+        ctx,
+        no_attrs,
+        android.R_attr.progressBarStyleHorizontal()?,
+    )?
+    prog.set_max(100i32)?
+    prog.set_progress(64i32)?
+    let prog_lp = android.widget.LinearLayout_LayoutParams.new_int_int(
+        android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?,
+        dp_px(density, 18.0f32),
+    )?
+    prog_lp.set_margins(0i32, dp_px(density, 10.0f32), 0i32, dp_px(density, 8.0f32))?
+    prog.set_layout_params(prog_lp.as_layout_params())?
+    seek_card.add_view(prog.as_view())?
+
+    let seek = android.widget.SeekBar.new(ctx)?
+    seek.set_max(100i32)?
+    seek.set_progress(64i32)?
+    let seek_listener = ViewsSeekListener {
+        label_weak: seek_title.as_view().downgrade()?,
+        prog_weak: prog.as_view().downgrade()?,
+    }.into_java()?
+    seek.set_on_seek_bar_change_listener(seek_listener)?
+    seek_card.add_view(seek.as_view())?
+    root.add_view(seek_card.as_view())?
+
+    // 4. EditText + Dynamic View Insertion / Removal Card
+    let dyn_card = make_card_box(ctx, density, 0xFF0E0E0Eu32.to_i32(), 0xFF262626u32.to_i32())?
+    let dyn_title = make_mono_label(ctx, tf_bold, "EDITTEXT + DYNAMIC ADD_VIEW() / REMOVE_ALL_VIEWS()", 10.5f32, 0xFFDC1F3Au32.to_i32())?
+    dyn_card.add_view(dyn_title.as_view())?
+
+    let edit = android.widget.EditText.new(ctx)?
+    edit.set_hint("Type a Blood note to stamp...")?
+    edit.set_hint_text_color(0xFF686868u32.to_i32())?
+    edit.set_text_color(0xFFF2F2F2u32.to_i32())?
+    edit.set_text_size(12.5f32)?
+    edit.set_typeface(tf_mono)?
+    edit.set_padding(dp_px(density, 12.0f32), dp_px(density, 10.0f32), dp_px(density, 12.0f32), dp_px(density, 10.0f32))?
+    edit.set_background(make_blood_drawable(0xFF141416u32.to_i32(), 0xFF3C3C44u32.to_i32(), dp_px(density, 1.0f32), density * 3.0f32)?.as_drawable())?
+    let edit_lp = android.widget.LinearLayout_LayoutParams.new_int_int(
+        android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?,
+        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,
+    )?
+    edit_lp.set_margins(0i32, dp_px(density, 10.0f32), 0i32, dp_px(density, 10.0f32))?
+    edit.set_layout_params(edit_lp.as_layout_params())?
+    dyn_card.add_view(edit.as_view())?
+
+    let btn_row = android.widget.LinearLayout.new(ctx)?
+    btn_row.set_orientation(android.widget.LinearLayout.HORIZONTAL()?)?
+    let add_btn = make_blood_button(ctx, tf_bold, density, "ADD VIEW CHIP", true)?
+    let add_lp = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?, 1.0f32)?
+    add_lp.set_margins(0i32, 0i32, dp_px(density, 8.0f32), 0i32)?
+    add_btn.set_layout_params(add_lp.as_layout_params())?
+
+    let clr_btn = make_blood_button(ctx, tf_bold, density, "CLEAR ALL", false)?
+    let clr_lp = android.widget.LinearLayout_LayoutParams.new_int_int_float(0i32, android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?, 1.0f32)?
+    clr_btn.set_layout_params(clr_lp.as_layout_params())?
+
+    btn_row.add_view(add_btn.as_view())?
+    btn_row.add_view(clr_btn.as_view())?
+    dyn_card.add_view(btn_row.as_view())?
+
+    let chip_list = android.widget.LinearLayout.new(ctx)?
+    chip_list.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    let list_lp = android.widget.LinearLayout_LayoutParams.new_int_int(
+        android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?,
+        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,
+    )?
+    list_lp.set_margins(0i32, dp_px(density, 10.0f32), 0i32, 0i32)?
+    chip_list.set_layout_params(list_lp.as_layout_params())?
+
+    // Seed two starter chips so the layout is visibly populated on open
+    append_native_chip(ctx, chip_list, tf_mono, density, 1i32, "LinearLayout_LayoutParams(weight = 2.0)")?
+    append_native_chip(ctx, chip_list, tf_mono, density, 2i32, "GradientDrawable + @java.extend listeners")?
+    dyn_card.add_view(chip_list.as_view())?
+    root.add_view(dyn_card.as_view())?
+
+    let add_listener = ViewsAddChipClick {
+        ctx_raw: me.handles.activity_raw,
+        edit_weak: edit.as_view().downgrade()?,
+        list_weak: chip_list.as_view().downgrade()?,
+        tf_weak: tf_mono.downgrade()?,
+        density,
+        count: 2i32,
+    }.into_java()?
+    add_btn.set_on_click_listener(add_listener)?
+
+    let clr_listener = ViewsClearChipsClick {
+        list_weak: chip_list.as_view().downgrade()?,
+    }.into_java()?
+    clr_btn.set_on_click_listener(clr_listener)?
+
+    scroll.add_view(root.as_view())?
+    scroll.as_view()
+}
+
+priv fn append_native_chip(
+    ctx: android.content.Context,
+    list: android.widget.LinearLayout,
+    tf: android.graphics.Typeface,
+    density: f32,
+    idx: i32,
+    text: str,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let chip = make_mono_label(ctx, tf, "#${format_pad2(idx)}  $text", 11.0f32, 0xFFF2F2F2u32.to_i32())?
+    chip.set_padding(dp_px(density, 10.0f32), dp_px(density, 7.0f32), dp_px(density, 10.0f32), dp_px(density, 7.0f32))?
+    chip.set_background(make_blood_drawable(0xFF141416u32.to_i32(), 0xFF4B1A26u32.to_i32(), dp_px(density, 1.0f32), density * 3.0f32)?.as_drawable())?
+    let lp = android.widget.LinearLayout_LayoutParams.new_int_int(
+        android.view_.ViewGroup_LayoutParams.MATCH_PARENT()?,
+        android.view_.ViewGroup_LayoutParams.WRAP_CONTENT()?,
+    )?
+    lp.set_margins(0i32, 0i32, 0i32, dp_px(density, 6.0f32))?
+    chip.set_layout_params(lp.as_layout_params())?
+    list.add_view(chip.as_view())?
+}
+
+@java.extend("android.widget.CompoundButton.OnCheckedChangeListener")
+@java.override(on_checked_changed)
+pub struct ViewsAccentSwitch {
+    pub card_weak: ns.android.runtime.WeakRef,
+    pub tile_weak: ns.android.runtime.WeakRef,
+    pub density: f32,
+}
+
+pub fn ViewsAccentSwitch.on_checked_changed(
+    me: ViewsAccentSwitch,
+    _btn: android.widget.CompoundButton,
+    checked: bool,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if me.card_weak.upgrade()? is .Some(card_raw) {
+        let card = android.view_.View.from_raw(card_raw)
+        let bdr = if checked { 0xFF4B1A26u32.to_i32() } else { 0xFF262626u32.to_i32() }
+        card.set_background(make_blood_drawable(0xFF0E0E0Eu32.to_i32(), bdr, dp_px(me.density, 1.0f32), me.density * 4.0f32)?.as_drawable())?
+    }
+    if me.tile_weak.upgrade()? is .Some(tile_raw) {
+        let tv = android.widget.TextView.from_raw(tile_raw)
+        let bg = if checked { 0xFFDC1F3Au32.to_i32() } else { 0xFF1F1F23u32.to_i32() }
+        let bdr = if checked { 0xFFF4475Fu32.to_i32() } else { 0xFF3C3C44u32.to_i32() }
+        let fg = if checked { 0xFF090909u32.to_i32() } else { 0xFFF2F2F2u32.to_i32() }
+        tv.set_background(make_blood_drawable(bg, bdr, dp_px(me.density, 1.0f32), me.density * 3.0f32)?.as_drawable())?
+        tv.set_text_color(fg)?
+        tv.set_text(if checked { "2x CRIMSON" } else { "2x OBSIDIAN" })?
+    }
+}
+
+@java.extend("android.widget.SeekBar.OnSeekBarChangeListener")
+@java.override(on_progress_changed, on_start_tracking_touch, on_stop_tracking_touch)
+pub struct ViewsSeekListener {
+    pub label_weak: ns.android.runtime.WeakRef,
+    pub prog_weak: ns.android.runtime.WeakRef,
+}
+
+pub fn ViewsSeekListener.on_progress_changed(
+    me: ViewsSeekListener,
+    _sb: android.widget.SeekBar,
+    progress: i32,
+    _from_user: bool,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if me.prog_weak.upgrade()? is .Some(raw) {
+        android.widget.ProgressBar.from_raw(raw).set_progress(progress)?
+    }
+    if me.label_weak.upgrade()? is .Some(raw) {
+        android.widget.TextView.from_raw(raw).set_text("SEEKBAR -> PROGRESSBAR (${progress}%)")?
+    }
+}
+
+pub fn ViewsSeekListener.on_start_tracking_touch(me: ViewsSeekListener, _sb: android.widget.SeekBar) {
+    let _ = me
+}
+
+pub fn ViewsSeekListener.on_stop_tracking_touch(me: ViewsSeekListener, _sb: android.widget.SeekBar) {
+    let _ = me
+}
+
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
+pub struct ViewsAddChipClick {
+    pub ctx_raw: u64,
+    pub edit_weak: ns.android.runtime.WeakRef,
+    pub list_weak: ns.android.runtime.WeakRef,
+    pub tf_weak: ns.android.runtime.WeakRef,
+    pub density: f32,
+    pub count: i32,
+}
+
+pub fn ViewsAddChipClick.on_click(
+    mut me: ViewsAddChipClick,
+    _v: android.view_.View,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let note = "Native Blood View node"
+    if me.edit_weak.upgrade()? is .Some(eraw) {
+        let ed = android.widget.EditText.from_raw(eraw)
+        let txt = java_obj_to_str(ed.get_text()?.raw)?
+        if !txt.is_empty() {
+            note = txt
+            ed.set_text("")?
+        }
+    }
+    me.count = me.count + 1i32
+    if me.list_weak.upgrade()? is .Some(lraw) {
+        let ctx = android.content.Context.from_raw(me.ctx_raw)
+        let list = android.widget.LinearLayout.from_raw(lraw)
+        let tf = match me.tf_weak.upgrade()? {
+            .Some(traw) => android.graphics.Typeface.from_raw(traw),
+            .None => android.graphics.Typeface.from_raw(0u64),
+        }
+        append_native_chip(ctx, list, tf, me.density, me.count, note)?
+    }
+}
+
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
+pub struct ViewsClearChipsClick {
+    pub list_weak: ns.android.runtime.WeakRef,
+}
+
+pub fn ViewsClearChipsClick.on_click(
+    me: ViewsClearChipsClick,
+    _v: android.view_.View,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if me.list_weak.upgrade()? is .Some(lraw) {
+        android.widget.LinearLayout.from_raw(lraw).remove_all_views()?
+    }
+}

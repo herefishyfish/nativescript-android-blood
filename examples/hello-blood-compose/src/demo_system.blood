@@ -1,0 +1,647 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 09: SYSTEM.BLOOD — Android System Services via NativeScript JNI
+// SharedPreferences persistent vault, ClipboardManager copy/read, native
+// AlertDialog.Builder with DialogInterface.OnClickListener, Android Share
+// Sheet Intent.create_chooser, and live DisplayMetrics / Package info.
+// ---------------------------------------------------------------------------
+
+pub struct SystemSnapshot {
+    pub pkg_name: str,
+    pub res_line: str,
+    pub dpi_line: str,
+    pub vault_commits: i32,
+    pub vault_tag: str,
+    pub clip_preview: str,
+}
+
+priv fn bump_sys_rev(handles: AppHandles) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let st = androidx.compose.runtime.MutableIntState.from_raw(handles.sys_rev_raw)
+    st.set_int_value(st.get_int_value()? + 1i32)?
+}
+
+priv fn read_system_snapshot(ctx: android.content.Context) -> SystemSnapshot needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let pkg = ctx.get_package_name()?
+    let dm = ctx.get_resources()?.get_display_metrics()?
+    let pw = dm.field_widthPixels()?
+    let ph = dm.field_heightPixels()?
+    let dpi = dm.field_densityDpi()?
+    let dens = dm.field_density()?
+
+    let (commits, tag) = try {
+        let prefs = ctx.get_shared_preferences("blood_vault", 0i32)?
+        let c = prefs.get_int("commits", 0i32)?
+        let t = prefs.get_string("tag", "INITIAL_BOOT")?
+        (c, t)
+    } catch {
+        _ => (0i32, "UNAVAILABLE"),
+    }
+
+    let clip = try {
+        let svc = ctx.get_system_service("clipboard")?
+        if svc.raw != 0u64 {
+            let cm = android.content.ClipboardManager.from_raw(svc.raw)
+            if cm.has_primary_clip()? {
+                let data = cm.get_primary_clip()?
+                if data.get_item_count()? > 0i32 {
+                    let cs = data.get_item_at(0i32)?.coerce_to_text(ctx)?
+                    let txt = if cs.raw == 0u64 { "" } else { java_obj_to_str(cs.raw)? }
+                    if txt.is_empty() { "(empty clip)" } else { txt }
+                } else {
+                    "(empty)"
+                }
+            } else {
+                "(no clip)"
+            }
+        } else {
+            "(unavailable)"
+        }
+    } catch {
+        _ => "(protected / empty)",
+    }
+
+    SystemSnapshot {
+        pkg_name: pkg,
+        res_line: "${pw} x ${ph} px",
+        dpi_line: "${dpi} dpi (${format_fixed1(dens)}x)",
+        vault_commits: commits,
+        vault_tag: tag,
+        clip_preview: clip,
+    }
+}
+
+priv fn commit_vault_delta(ctx: android.content.Context, delta: i32, tag: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let prefs = ctx.get_shared_preferences("blood_vault", 0i32)?
+    let next = if delta == 0i32 { 0i32 } else { prefs.get_int("commits", 0i32)? + delta }
+    let ed = prefs.edit()?
+    let _ = ed.put_int("commits", next)?
+    let _ = ed.put_string("tag", tag)?
+    ed.apply()?
+}
+
+@java.lambda
+pub struct DemoSystemScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSystemScreen.call(
+    me: DemoSystemScreen,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoSystemColumn { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoSystemColumn {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSystemColumn.call(
+    me: DemoSystemColumn,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_top_bar(
+        me.handles,
+        "<- EXAMPLES",
+        ROUTE_EXAMPLES,
+        "SYSTEM.BLOOD",
+        "SERVICES",
+        composer,
+    )?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let scroll_state = androidx.compose.foundation.ScrollKt.remember_scroll_state(
+        androidx.compose.foundation.RememberScrollStateOpts.default(),
+        composer,
+    )?
+    let no_fling = androidx.compose.foundation.gestures.FlingBehavior.from_raw(0u64)
+    let scroll_mod = androidx.compose.foundation.ScrollKt.vertical_scroll(
+        col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
+        scroll_state,
+        true,
+        no_fling,
+        false,
+    )?
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(scroll_mod, 16.0f32, 14.0f32)?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoSystemBody { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoSystemBody {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSystemBody.call(
+    me: DemoSystemBody,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sys_rev_raw).get_int_value()?
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let snap = read_system_snapshot(ctx)?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+
+    // 1. SharedPreferences Persistent Vault Card
+    androidx.compose.material3.SurfaceKt.surface(
+        SysVaultCard {
+            handles: me.handles,
+            commits: snap.vault_commits,
+            tag: snap.vault_tag,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_blood_dim())?),
+            ..androidx.compose.material3.SurfaceOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // 2. Native AlertDialog + Share Sheet Intent Card
+    androidx.compose.material3.SurfaceKt.surface(
+        SysModalCard { handles: me.handles }.into_java()?,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // 3. ClipboardManager Card
+    androidx.compose.material3.SurfaceKt.surface(
+        SysClipCard {
+            handles: me.handles,
+            clip_preview: snap.clip_preview,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // 4. DisplayMetrics & Package Info Card
+    androidx.compose.material3.SurfaceKt.surface(
+        SysMetricsCard {
+            pkg_name: snap.pkg_name,
+            res_line: snap.res_line,
+            dpi_line: snap.dpi_line,
+            fonts: me.handles.fonts,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysVaultCard {
+    pub handles: AppHandles,
+    pub commits: i32,
+    pub tag: str,
+}
+
+pub fn SysVaultCard.call(
+    me: SysVaultCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SysVaultCol { handles: me.handles, commits: me.commits, tag: me.tag.clone() }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysVaultCol {
+    pub handles: AppHandles,
+    pub commits: i32,
+    pub tag: str,
+}
+
+pub fn SysVaultCol.call(
+    me: SysVaultCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    androidx.compose.material3.TextKt.text(
+        "SHAREDPREFERENCES PERSISTENT VAULT (SURVIVES RESTART)",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_blood_kick()),
+            font_size: .Some(sp(10.0f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            letter_spacing: .Some(sp(0.9f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 6.0f32)?, composer)?
+    androidx.compose.material3.TextKt.text(
+        "WRITES: ${format_pad3(me.commits)}   LAST: ${me.tag}",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_ink()),
+            font_size: .Some(sp(13.0f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+    androidx.compose.foundation.layout.RowKt.row(
+        SysVaultRow { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysVaultRow {
+    pub handles: AppHandles,
+}
+
+pub fn SysVaultRow.call(
+    me: SysVaultRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("COMMIT +1", true, SysVaultWriteClick { handles: me.handles, delta: 1i32, tag: "DISK_COMMIT" }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("RESET VAULT", false, SysVaultWriteClick { handles: me.handles, delta: 0i32, tag: "CLEARED" }.into_java()?, me.handles.fonts, composer)?
+}
+
+@java.lambda
+pub struct SysVaultWriteClick {
+    pub handles: AppHandles,
+    pub delta: i32,
+    pub tag: str,
+}
+
+pub fn SysVaultWriteClick.call(me: SysVaultWriteClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    commit_vault_delta(ctx, me.delta, me.tag)?
+    bump_sys_rev(me.handles)?
+}
+
+@java.lambda
+pub struct SysModalCard {
+    pub handles: AppHandles,
+}
+
+pub fn SysModalCard.call(
+    me: SysModalCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SysModalCol { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysModalCol {
+    pub handles: AppHandles,
+}
+
+pub fn SysModalCol.call(
+    me: SysModalCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    androidx.compose.material3.TextKt.text(
+        "NATIVE ALERTDIALOG + ANDROID SHARE SHEET INTENT",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_ink_2()),
+            font_size: .Some(sp(10.0f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            letter_spacing: .Some(sp(0.9f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+    androidx.compose.foundation.layout.RowKt.row(
+        SysModalRow { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysModalRow {
+    pub handles: AppHandles,
+}
+
+pub fn SysModalRow.call(
+    me: SysModalRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("ALERT DIALOG", true, SysOpenDialogClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("SHARE INTENT", false, SysShareIntentClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+}
+
+@java.extend("android.content.DialogInterface.OnClickListener")
+@java.override(on_click)
+pub struct BloodDialogButton {
+    pub handles: AppHandles,
+    pub commit_vault: bool,
+}
+
+pub fn BloodDialogButton.on_click(
+    me: BloodDialogButton,
+    _dlg: android.content.DialogInterface,
+    _which: i32,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    if me.commit_vault {
+        commit_vault_delta(ctx, 1i32, "ALERT_DIALOG_OK")?
+        android.widget.Toast.make_text(ctx, "Committed from Blood AlertDialog callback", 0i32)?.show()?
+        bump_sys_rev(me.handles)?
+    }
+}
+
+@java.lambda
+pub struct SysOpenDialogClick {
+    pub handles: AppHandles,
+}
+
+pub fn SysOpenDialogClick.call(me: SysOpenDialogClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let b = android.app.AlertDialog_Builder.new(ctx)?
+    let _ = b.set_title("Blood -> AlertDialog.Builder")?
+    let _ = b.set_message("This native Android modal dialog and its DialogInterface.OnClickListener callbacks are driven directly from Blood via NativeScript metadata.")?
+    let pos = BloodDialogButton { handles: me.handles, commit_vault: true }.into_java()?
+    let neg = BloodDialogButton { handles: me.handles, commit_vault: false }.into_java()?
+    let _ = b.set_positive_button("COMMIT +1", pos)?
+    let _ = b.set_negative_button("CANCEL", neg)?
+    let _ = b.show()?
+}
+
+@java.lambda
+pub struct SysShareIntentClick {
+    pub handles: AppHandles,
+}
+
+pub fn SysShareIntentClick.call(me: SysShareIntentClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let model = android.os.Build.MODEL()?
+    let intent = android.content.Intent.new_string("android.intent.action.SEND")?
+    let _ = intent.set_type("text/plain")?
+    let _ = intent.put_extra_string_string(
+        "android.intent.extra.TEXT",
+        "Bloody Android running natively on $model — zero Kotlin, powered by Blood 0.0.23 + NativeScript metadata: https://github.com/herefishyfish/nativescript-android-blood",
+    )?
+    let chooser = android.content.Intent.create_chooser(intent, "Share from Blood")?
+    ctx.start_activity(chooser)?
+}
+
+@java.lambda
+pub struct SysClipCard {
+    pub handles: AppHandles,
+    pub clip_preview: str,
+}
+
+pub fn SysClipCard.call(
+    me: SysClipCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SysClipCol { handles: me.handles, clip_preview: me.clip_preview.clone() }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysClipCol {
+    pub handles: AppHandles,
+    pub clip_preview: str,
+}
+
+pub fn SysClipCol.call(
+    me: SysClipCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    androidx.compose.material3.TextKt.text(
+        "CLIPBOARDMANAGER (SYSTEM CLIPDATA)",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_ink_2()),
+            font_size: .Some(sp(10.0f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            letter_spacing: .Some(sp(0.9f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 6.0f32)?, composer)?
+    androidx.compose.material3.TextKt.text(
+        me.clip_preview,
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_ink()),
+            font_size: .Some(sp(11.0f32)?),
+            font_family: .Some(font_mono(me.handles.fonts)),
+            max_lines: .Some(2i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+    androidx.compose.foundation.layout.RowKt.row(
+        SysClipRow { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysClipRow {
+    pub handles: AppHandles,
+}
+
+pub fn SysClipRow.call(
+    me: SysClipRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("COPY FINGERPRINT", false, SysCopyClipClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("READ CLIP", false, SysRefreshClipClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+}
+
+@java.lambda
+pub struct SysCopyClipClick {
+    pub handles: AppHandles,
+}
+
+pub fn SysCopyClipClick.call(me: SysCopyClipClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let svc = ctx.get_system_service("clipboard")?
+    if svc.raw != 0u64 {
+        let cm = android.content.ClipboardManager.from_raw(svc.raw)
+        let fp = android.os.Build.FINGERPRINT()?
+        let clip = android.content.ClipData.new_plain_text("blood", "BLOOD_JNI::$fp")?
+        cm.set_primary_clip(clip)?
+        android.widget.Toast.make_text(ctx, "Copied device fingerprint via ClipboardManager", 0i32)?.show()?
+    }
+    bump_sys_rev(me.handles)?
+}
+
+@java.lambda
+pub struct SysRefreshClipClick {
+    pub handles: AppHandles,
+}
+
+pub fn SysRefreshClipClick.call(me: SysRefreshClipClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    bump_sys_rev(me.handles)?
+}
+
+@java.lambda
+pub struct SysMetricsCard {
+    pub pkg_name: str,
+    pub res_line: str,
+    pub dpi_line: str,
+    pub fonts: BloodFonts,
+}
+
+pub fn SysMetricsCard.call(
+    me: SysMetricsCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SysMetricsCol {
+            pkg_name: me.pkg_name.clone(),
+            res_line: me.res_line.clone(),
+            dpi_line: me.dpi_line.clone(),
+            fonts: me.fonts,
+        }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SysMetricsCol {
+    pub pkg_name: str,
+    pub res_line: str,
+    pub dpi_line: str,
+    pub fonts: BloodFonts,
+}
+
+pub fn SysMetricsCol.call(
+    me: SysMetricsCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.material3.TextKt.text(
+        "RESOURCES · DISPLAYMETRICS · PACKAGE",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_blood_kick()),
+            font_size: .Some(sp(10.0f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            letter_spacing: .Some(sp(0.9f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 8.0f32)?, composer)?
+    draw_telemetry_line("Package", me.pkg_name, me.fonts, composer)?
+    draw_telemetry_line("Display", me.res_line, me.fonts, composer)?
+    draw_telemetry_line("Density", me.dpi_line, me.fonts, composer)?
+}

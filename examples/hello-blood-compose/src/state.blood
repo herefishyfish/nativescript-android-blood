@@ -12,6 +12,9 @@ pub const ROUTE_SPRING: i32 = 4i32
 pub const ROUTE_SCOPE: i32 = 5i32
 pub const ROUTE_SYMBOLS: i32 = 6i32
 pub const ROUTE_ANDROID: i32 = 7i32
+pub const ROUTE_VIEWS: i32 = 8i32
+pub const ROUTE_SENSORS: i32 = 9i32
+pub const ROUTE_SYSTEM: i32 = 10i32
 
 /// Returns the parent route for back navigation, or -1 to let Android finish.
 pub fn route_parent(route: i32) -> i32 {
@@ -43,6 +46,9 @@ pub struct AppHandles {
     pub sym_selected_raw: u64,
     pub sym_filter_raw: u64,
     pub jni_hits_raw: u64,
+    pub sys_rev_raw: u64,
+    pub sensor_active_raw: u64,
+    pub sensor_listener_raw: u64,
     pub activity_raw: u64,
     pub decor_raw: u64,
     pub audio: BeatAudio,
@@ -53,6 +59,11 @@ pub struct AppHandles {
 pub fn set_route(handles: AppHandles, target: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     if target != ROUTE_BEAT {
         BeatAudio.stop_all(handles.audio)
+    }
+    if target == ROUTE_SENSORS {
+        start_accel_sensor(handles)
+    } else {
+        stop_accel_sensor(handles)
     }
     haptic_tick(handles.decor_raw)
     androidx.compose.runtime.MutableIntState.from_raw(handles.route_raw).set_int_value(target)?
@@ -122,6 +133,15 @@ pub struct SimState {
     pub sc_mod: f32,
     pub sc_last_w: f32,
     pub sc_last_h: f32,
+
+    // 08: sensors.blood live hardware accelerometer telemetry
+    pub acc_x: f32,
+    pub acc_y: f32,
+    pub acc_z: f32,
+    pub acc_tare_x: f32,
+    pub acc_tare_y: f32,
+    pub acc_peak_g: f32,
+    pub acc_samples: i32,
 }
 
 pub fn make_preset_grid(preset: i32) -> Vec<i32> {
@@ -234,6 +254,14 @@ pub fn SimState.new() -> SimState {
         sc_mod: 0.5f32,
         sc_last_w: 900.0f32,
         sc_last_h: 520.0f32,
+
+        acc_x: 0.0f32,
+        acc_y: 0.0f32,
+        acc_z: 9.81f32,
+        acc_tare_x: 0.0f32,
+        acc_tare_y: 0.0f32,
+        acc_peak_g: 1.0f32,
+        acc_samples: 0i32,
     }
 }
 
@@ -400,6 +428,53 @@ pub fn borrow_sim(handle: u64) -> Option<std.sync.Shared<std.sync.Mutex<SimState
     }
 }
 
+pub fn sim_push_accel(handle: u64, ax: f32, ay: f32, az: f32, mag_g: f32) {
+    if borrow_sim(handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.acc_x = ax
+            st.acc_y = ay
+            st.acc_z = az
+            if mag_g > st.acc_peak_g {
+                st.acc_peak_g = mag_g
+            }
+            st.acc_samples = st.acc_samples + 1i32
+        }
+    }
+}
+
+pub fn sim_read_accel(handle: u64) -> (f32, f32, f32, f32, f32, f32) {
+    if borrow_sim(handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            (st.acc_x, st.acc_y, st.acc_z, st.acc_tare_x, st.acc_tare_y, st.acc_peak_g)
+        }
+    } else {
+        (0.0f32, 0.0f32, 9.81f32, 0.0f32, 0.0f32, 1.0f32)
+    }
+}
+
+pub fn sim_tare_accel(handle: u64) {
+    if borrow_sim(handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.acc_tare_x = st.acc_x
+            st.acc_tare_y = st.acc_y
+        }
+    }
+}
+
+pub fn sim_reset_accel_peak(handle: u64) {
+    if borrow_sim(handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.acc_tare_x = 0.0f32
+            st.acc_tare_y = 0.0f32
+            st.acc_peak_g = 1.0f32
+        }
+    }
+}
+
 test "route_parent unwinds demos to examples to home to exit" {
     assert route_parent(ROUTE_BEAT) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_TOUCH) == ROUTE_EXAMPLES
@@ -407,6 +482,9 @@ test "route_parent unwinds demos to examples to home to exit" {
     assert route_parent(ROUTE_SCOPE) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_SYMBOLS) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_ANDROID) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_VIEWS) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_SENSORS) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_SYSTEM) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_EXAMPLES) == ROUTE_HOME
     assert route_parent(ROUTE_HOME) == -1i32
 }

@@ -891,7 +891,7 @@ pub fn HomeMoreExamplesRow.call(
     )?
 
     draw_blood_stamp(
-        "06 DEMOS  ->",
+        "09 DEMOS  ->",
         col_ground(),
         col_ink(),
         col_transparent(),

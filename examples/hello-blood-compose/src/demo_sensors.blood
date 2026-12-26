@@ -1,0 +1,556 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 08: SENSORS.BLOOD — Live Hardware Accelerometer via SensorManager
+// Implements android.hardware.SensorEventListener via @java.extend, reads
+// SensorEvent.values[] with java.lang.reflect.Array.get_float, streams into
+// std.hot SimState, and renders a precision Blood crimson spirit level.
+// ---------------------------------------------------------------------------
+
+@java.extend("android.hardware.SensorEventListener")
+@java.override(on_sensor_changed, on_accuracy_changed)
+pub struct AccelSensorListener {
+    pub sim_handle: u64,
+}
+
+pub fn AccelSensorListener.on_sensor_changed(
+    me: AccelSensorListener,
+    ev: android.hardware.SensorEvent,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let sev = android.hardware.SensorEvent.from_raw(ev.raw)
+    let vals = sev.field_values()?
+    if vals.raw == 0u64 {
+        return
+    }
+    let ax = java.lang.reflect.Array.get_float(vals, 0i32)?
+    let ay = java.lang.reflect.Array.get_float(vals, 1i32)?
+    let az = java.lang.reflect.Array.get_float(vals, 2i32)?
+    let mag_g = sqrt_f32(ax * ax + ay * ay + az * az) / 9.80665f32
+    sim_push_accel(me.sim_handle, ax, ay, az, mag_g)
+}
+
+pub fn AccelSensorListener.on_accuracy_changed(
+    me: AccelSensorListener,
+    _sensor: android.hardware.Sensor,
+    _accuracy: i32,
+) {
+    let _ = me
+}
+
+pub fn start_accel_sensor(handles: AppHandles) needs { ns.android.runtime.Jni } {
+    if handles.sensor_listener_raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let ctx = android.content.Context.from_raw(handles.activity_raw)
+        let svc = ctx.get_system_service("sensor")?
+        if svc.raw != 0u64 {
+            let sm = android.hardware.SensorManager.from_raw(svc.raw)
+            let accel = sm.get_default_sensor(1i32)?
+            if !accel.is_null() {
+                let listener = android.hardware.SensorEventListener.from_raw(handles.sensor_listener_raw)
+                let _ = sm.register_listener_sensor_event_listener_sensor_int(listener, accel, 1i32)?
+                androidx.compose.runtime.MutableIntState.from_raw(handles.sensor_active_raw).set_int_value(1i32)?
+            }
+        }
+    } catch {
+        _ => (),
+    }
+}
+
+pub fn stop_accel_sensor(handles: AppHandles) needs { ns.android.runtime.Jni } {
+    if handles.sensor_listener_raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let ctx = android.content.Context.from_raw(handles.activity_raw)
+        let svc = ctx.get_system_service("sensor")?
+        if svc.raw != 0u64 {
+            let sm = android.hardware.SensorManager.from_raw(svc.raw)
+            let listener = android.hardware.SensorEventListener.from_raw(handles.sensor_listener_raw)
+            sm.unregister_listener_sensor_event_listener(listener)?
+        }
+        androidx.compose.runtime.MutableIntState.from_raw(handles.sensor_active_raw).set_int_value(0i32)?
+    } catch {
+        _ => (),
+    }
+}
+
+pub struct SensorHwInfo {
+    pub sensor_name: str,
+    pub sensor_vendor: str,
+    pub max_range: f32,
+    pub total_sensors: i32,
+}
+
+pub fn SensorHwInfo.clone_info(h: SensorHwInfo) -> SensorHwInfo {
+    SensorHwInfo {
+        sensor_name: h.sensor_name.clone(),
+        sensor_vendor: h.sensor_vendor.clone(),
+        max_range: h.max_range,
+        total_sensors: h.total_sensors,
+    }
+}
+
+priv fn read_sensor_hw_info(ctx: android.content.Context) -> SensorHwInfo needs { ns.android.runtime.Jni } {
+    try {
+        let svc = ctx.get_system_service("sensor")?
+        if svc.raw == 0u64 {
+            return SensorHwInfo { sensor_name: "Unavailable", sensor_vendor: "N/A", max_range: 0.0f32, total_sensors: 0i32 }
+        }
+        let sm = android.hardware.SensorManager.from_raw(svc.raw)
+        let total = sm.get_sensor_list(-1i32)?.size()?
+        let accel = sm.get_default_sensor(1i32)?
+        if accel.is_null() {
+            return SensorHwInfo { sensor_name: "No Accelerometer", sensor_vendor: "N/A", max_range: 0.0f32, total_sensors: total }
+        }
+        SensorHwInfo {
+            sensor_name: accel.get_name()?,
+            sensor_vendor: accel.get_vendor()?,
+            max_range: accel.get_maximum_range()?,
+            total_sensors: total,
+        }
+    } catch {
+        _ => SensorHwInfo { sensor_name: "Unavailable", sensor_vendor: "N/A", max_range: 0.0f32, total_sensors: 0i32 },
+    }
+}
+
+@java.lambda
+pub struct DemoSensorsScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSensorsScreen.call(
+    me: DemoSensorsScreen,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoSensorsColumn { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoSensorsColumn {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSensorsColumn.call(
+    me: DemoSensorsColumn,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_top_bar(
+        me.handles,
+        "<- EXAMPLES",
+        ROUTE_EXAMPLES,
+        "SENSORS.BLOOD",
+        "HARDWARE",
+        composer,
+    )?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
+        col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
+        16.0f32,
+        14.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoSensorsBody { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoSensorsBody {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSensorsBody.call(
+    me: DemoSensorsBody,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    let active = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sensor_active_raw).get_int_value()? != 0i32
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let hw = read_sensor_hw_info(ctx)
+
+    // Smooth draw-phase clock to sample std.hot accelerometer state with zero recompositions
+    let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
+        androidx.compose.animation.core.RememberInfiniteTransitionOpts {
+            label: .Some("sensor_clock"),
+        },
+        composer,
+    )?
+    let lin = androidx.compose.animation.core.EasingKt.get_linear_easing()?
+    let tw = androidx.compose.animation.core.AnimationSpecKt.tween(10000i32, 0i32, lin)?
+    let rep = androidx.compose.animation.core.AnimationSpecKt.infinite_repeatable(
+        tw.as_duration_based_animation_spec(),
+        androidx.compose.animation.core.RepeatMode.Restart()?,
+        0i64,
+    )?
+    let clock_state = androidx.compose.animation.core.InfiniteTransitionKt.animate_float(
+        inf,
+        0.0f32,
+        10.0f32,
+        rep,
+        androidx.compose.animation.core.AnimateFloatOpts {
+            label: .Some("sensor_t"),
+        },
+        composer,
+    )?
+
+    // Hardware header card
+    androidx.compose.material3.SurfaceKt.surface(
+        SensorHwCard {
+            hw,
+            active,
+            fonts: me.handles.fonts,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // Main precision spirit-level & 3-axis G-meter canvas
+    let canvas_card_mod = col_scope.weight(fill_w, 1.0f32, true)?
+    androidx.compose.material3.SurfaceKt.surface(
+        SensorLevelCanvasHost {
+            clock_raw: clock_state.as_raw(),
+            handles: me.handles,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(canvas_card_mod),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // Bottom control row: TARE / RESET PEAK / LIVE TOGGLE
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+    androidx.compose.foundation.layout.RowKt.row(
+        SensorControlsRow { handles: me.handles, active }.into_java()?,
+        androidx.compose.foundation.layout.RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SensorHwCard {
+    pub hw: SensorHwInfo,
+    pub active: bool,
+    pub fonts: BloodFonts,
+}
+
+pub fn SensorHwCard.call(
+    me: SensorHwCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_horizontal_vertical(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        10.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SensorHwCol { hw: me.hw.clone_info(), active: me.active, fonts: me.fonts }.into_java()?,
+        androidx.compose.foundation.layout.ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SensorHwCol {
+    pub hw: SensorHwInfo,
+    pub active: bool,
+    pub fonts: BloodFonts,
+}
+
+pub fn SensorHwCol.call(
+    me: SensorHwCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let status = if me.active { "STREAMING @ SENSOR_DELAY_GAME" } else { "PAUSED" }
+    androidx.compose.material3.TextKt.text(
+        "SENSORMANAGER · ${me.hw.total_sensors} HARDWARE SENSORS · $status",
+        androidx.compose.material3.TextOpts {
+            color: .Some(if me.active { col_blood_kick() } else { col_ink_3() }),
+            font_size: .Some(sp(10.0f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            letter_spacing: .Some(sp(0.8f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.material3.TextKt.text(
+        "${me.hw.sensor_name}  (${me.hw.sensor_vendor})",
+        androidx.compose.material3.TextOpts {
+            color: .Some(col_ink()),
+            font_size: .Some(sp(11.5f32)?),
+            font_family: .Some(font_mono(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SensorLevelCanvasHost {
+    pub clock_raw: u64,
+    pub handles: AppHandles,
+}
+
+pub fn SensorLevelCanvasHost.call(
+    me: SensorLevelCanvasHost,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
+    androidx.compose.foundation.CanvasKt.canvas(
+        fill,
+        SensorLevelDraw {
+            clock_raw: me.clock_raw,
+            sim_handle: me.handles.sim_handle,
+        }.into_java()?,
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SensorLevelDraw {
+    pub clock_raw: u64,
+    pub sim_handle: u64,
+}
+
+pub fn SensorLevelDraw.call(
+    me: SensorLevelDraw,
+    ds: androidx.compose.ui.graphics.drawscope.DrawScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    // Subscribe to animation clock for smooth 60/90fps bubble motion
+    let _clock = androidx.compose.runtime.State.from_raw(me.clock_raw).get_value()?
+    let sz = ds.get_size()?
+    let w = androidx.compose.ui.geometry.Size.get_width(sz)?
+    let h = androidx.compose.ui.geometry.Size.get_height(sz)?
+    if w < 16.0f32 || h < 16.0f32 {
+        return
+    }
+
+    let (ax, ay, az, tx, ty, peak_g) = sim_read_accel(me.sim_handle)
+
+    let fill_style = androidx.compose.ui.graphics.drawscope.Fill.INSTANCE()?.as_draw_style()
+    let no_pe = androidx.compose.ui.graphics.PathEffect.from_raw(0u64)
+    let no_cf = androidx.compose.ui.graphics.ColorFilter.from_raw(0u64)
+    let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
+    let round_cap = androidx.compose.ui.graphics.StrokeCap.Companion()?.get_round()?
+
+    let gx = 1i32
+    while gx < 8i32 {
+        let x = w * (gx.to_f32() / 8.0f32)
+        ds.draw_line(
+            col_grid_faint(),
+            androidx.compose.ui.geometry.OffsetKt.offset(x, 0.0f32)?,
+            androidx.compose.ui.geometry.OffsetKt.offset(x, h)?,
+            1.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+        )?
+        gx = gx + 1i32
+    }
+    let gy = 1i32
+    while gy < 10i32 {
+        let y = h * (gy.to_f32() / 10.0f32)
+        ds.draw_line(
+            col_grid_faint(),
+            androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, y)?,
+            androidx.compose.ui.geometry.OffsetKt.offset(w, y)?,
+            1.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+        )?
+        gy = gy + 1i32
+    }
+    draw_corner_reticles(ds, w, h, 16.0f32, 18.0f32, col_rule_strong(), 2.0f32)?
+
+    // Spirit level bullseye in upper 70% of canvas
+    let cx = w * 0.5f32
+    let cy = h * 0.40f32
+    let max_r = min_f32(w * 0.38f32, h * 0.30f32)
+
+    draw_ring_segments(ds, cx, cy, max_r, 48i32, col_rule_strong(), 2.0f32, 1.0f32)?
+    draw_ring_segments(ds, cx, cy, max_r * 0.66f32, 36i32, col_rule(), 1.5f32, 1.0f32)?
+    draw_ring_segments(ds, cx, cy, max_r * 0.33f32, 24i32, col_blood_dim(), 1.5f32, 1.0f32)?
+
+    // Crosshairs
+    ds.draw_line(
+        col_rule(),
+        androidx.compose.ui.geometry.OffsetKt.offset(cx - max_r * 1.08f32, cy)?,
+        androidx.compose.ui.geometry.OffsetKt.offset(cx + max_r * 1.08f32, cy)?,
+        1.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+    )?
+    ds.draw_line(
+        col_rule(),
+        androidx.compose.ui.geometry.OffsetKt.offset(cx, cy - max_r * 1.08f32)?,
+        androidx.compose.ui.geometry.OffsetKt.offset(cx, cy + max_r * 1.08f32)?,
+        1.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+    )?
+
+    // Bubble position: tilting phone left/right moves bubble opposite gravity
+    let nx = clamp_f32(-(ax - tx) / 9.81f32, -1.0f32, 1.0f32)
+    let ny = clamp_f32((ay - ty) / 9.81f32, -1.0f32, 1.0f32)
+    let len = sqrt_f32(nx * nx + ny * ny)
+    let clamped_x = if len > 1.0f32 { nx / len } else { nx }
+    let clamped_y = if len > 1.0f32 { ny / len } else { ny }
+
+    let bx = cx + clamped_x * max_r * 0.86f32
+    let by = cy + clamped_y * max_r * 0.86f32
+    let is_level = len < 0.08f32
+
+    // Vector tether from center to bubble
+    ds.draw_line(
+        col_blood_dim(),
+        androidx.compose.ui.geometry.OffsetKt.offset(cx, cy)?,
+        androidx.compose.ui.geometry.OffsetKt.offset(bx, by)?,
+        2.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+    )?
+
+    // Outer glow + crimson bubble + specular glint
+    let b_pt = androidx.compose.ui.geometry.OffsetKt.offset(bx, by)?
+    ds.draw_circle(col_blood(), max_r * 0.24f32, b_pt, 0.20f32, fill_style, no_cf, src_over)?
+    ds.draw_circle(
+        if is_level { col_ink() } else { col_blood() },
+        max_r * 0.14f32,
+        b_pt,
+        1.0f32,
+        fill_style,
+        no_cf,
+        src_over,
+    )?
+    ds.draw_circle(
+        col_blood_glow(),
+        max_r * 0.05f32,
+        androidx.compose.ui.geometry.OffsetKt.offset(bx - max_r * 0.04f32, by - max_r * 0.04f32)?,
+        0.95f32,
+        fill_style,
+        no_cf,
+        src_over,
+    )?
+
+    // Bottom 3-axis X / Y / Z + Peak G precision bar gauges
+    let bar_x0 = w * 0.10f32
+    let bar_w = w * 0.80f32
+    let mid_x = bar_x0 + bar_w * 0.5f32
+    let vals = [ax / 12.0f32, ay / 12.0f32, az / 12.0f32, clamp_f32(peak_g / 3.0f32, 0.0f32, 1.0f32)]
+    let row = 0u64
+    while row < 4u64 {
+        let y = h * (0.76f32 + row.to_f32() * 0.055f32)
+        ds.draw_line(
+            col_surface_bar(),
+            androidx.compose.ui.geometry.OffsetKt.offset(bar_x0, y)?,
+            androidx.compose.ui.geometry.OffsetKt.offset(bar_x0 + bar_w, y)?,
+            8.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+        )?
+        if row < 3u64 {
+            let v = clamp_f32(vals[row], -1.0f32, 1.0f32)
+            let x1 = mid_x + v * (bar_w * 0.5f32)
+            ds.draw_line(
+                if row == 2u64 { col_ink_2() } else { col_blood() },
+                androidx.compose.ui.geometry.OffsetKt.offset(mid_x, y)?,
+                androidx.compose.ui.geometry.OffsetKt.offset(x1, y)?,
+                8.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+            )?
+        } else {
+            let x1 = bar_x0 + vals[3u64] * bar_w
+            ds.draw_line(
+                col_blood_kick(),
+                androidx.compose.ui.geometry.OffsetKt.offset(bar_x0, y)?,
+                androidx.compose.ui.geometry.OffsetKt.offset(x1, y)?,
+                8.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+            )?
+        }
+        row = row + 1u64
+    }
+}
+
+@java.lambda
+pub struct SensorControlsRow {
+    pub handles: AppHandles,
+    pub active: bool,
+}
+
+pub fn SensorControlsRow.call(
+    me: SensorControlsRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("TARE ZERO", false, SensorTareClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("RESET PEAK", false, SensorResetPeakClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key(
+        if me.active { "LIVE ●" } else { "PAUSED" },
+        me.active,
+        SensorToggleLiveClick { handles: me.handles, active: me.active }.into_java()?,
+        me.handles.fonts,
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SensorTareClick {
+    pub handles: AppHandles,
+}
+
+pub fn SensorTareClick.call(me: SensorTareClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    sim_tare_accel(me.handles.sim_handle)
+    haptic_tick(me.handles.decor_raw)
+}
+
+@java.lambda
+pub struct SensorResetPeakClick {
+    pub handles: AppHandles,
+}
+
+pub fn SensorResetPeakClick.call(me: SensorResetPeakClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    sim_reset_accel_peak(me.handles.sim_handle)
+    haptic_tick(me.handles.decor_raw)
+}
+
+@java.lambda
+pub struct SensorToggleLiveClick {
+    pub handles: AppHandles,
+    pub active: bool,
+}
+
+pub fn SensorToggleLiveClick.call(me: SensorToggleLiveClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if me.active {
+        stop_accel_sensor(me.handles)
+    } else {
+        start_accel_sensor(me.handles)
+    }
+    haptic_tick(me.handles.decor_raw)
+}

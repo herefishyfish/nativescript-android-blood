@@ -10,6 +10,9 @@ namespace hello_compose
 pub struct MainActivity {
     pub route_raw: u64,
     pub decor_raw: u64,
+    pub activity_raw: u64,
+    pub sensor_active_raw: u64,
+    pub sensor_listener_raw: u64,
     pub audio: BeatAudio,
 }
 
@@ -17,6 +20,9 @@ pub fn MainActivity.default() -> MainActivity {
     MainActivity {
         route_raw: 0u64,
         decor_raw: 0u64,
+        activity_raw: 0u64,
+        sensor_active_raw: 0u64,
+        sensor_listener_raw: 0u64,
         audio: BeatAudio.empty(),
     }
 }
@@ -57,10 +63,19 @@ pub fn MainActivity.on_create(
     let sym_sel_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(-1i32)?
     let sym_filter_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
     let jni_hits_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let sys_rev_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let sensor_active_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let sim_handle = create_sim_handle()
+    let sensor_listener = AccelSensorListener { sim_handle }.into_java()?
+    let sensor_listener_raw = ns.android.runtime.Jni.new_global_ref(sensor_listener.as_raw())?.raw
+    let sensor_active_raw = ns.android.runtime.Jni.new_global_ref(sensor_active_st.as_raw())?.raw
 
     let route_raw = ns.android.runtime.Jni.new_global_ref(route_st.as_raw())?.raw
     act.route_raw = route_raw
     act.decor_raw = decor_raw
+    act.activity_raw = activity_raw
+    act.sensor_active_raw = sensor_active_raw
+    act.sensor_listener_raw = sensor_listener_raw
     act.audio = audio
 
     let handles = AppHandles {
@@ -80,10 +95,13 @@ pub fn MainActivity.on_create(
         sym_selected_raw: ns.android.runtime.Jni.new_global_ref(sym_sel_st.as_raw())?.raw,
         sym_filter_raw: ns.android.runtime.Jni.new_global_ref(sym_filter_st.as_raw())?.raw,
         jni_hits_raw: ns.android.runtime.Jni.new_global_ref(jni_hits_st.as_raw())?.raw,
+        sys_rev_raw: ns.android.runtime.Jni.new_global_ref(sys_rev_st.as_raw())?.raw,
+        sensor_active_raw,
+        sensor_listener_raw,
         activity_raw,
         decor_raw,
         audio,
-        sim_handle: create_sim_handle(),
+        sim_handle,
         fonts,
     }
 
@@ -105,18 +123,43 @@ pub fn MainActivity.on_back_pressed(
     let parent = route_parent(cur)
     if parent < 0i32 {
         BeatAudio.stop_all(act.audio)
+        unregister_activity_sensor(act)
         MainActivity.super_on_back_pressed(this)?
     } else {
         if cur == ROUTE_BEAT {
             BeatAudio.stop_all(act.audio)
+        }
+        if cur == ROUTE_SENSORS {
+            unregister_activity_sensor(act)
         }
         haptic_tick(act.decor_raw)
         st.set_int_value(parent)?
     }
 }
 
+priv fn unregister_activity_sensor(act: MainActivity) needs { ns.android.runtime.Jni } {
+    if act.activity_raw == 0u64 || act.sensor_listener_raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let ctx = android.content.Context.from_raw(act.activity_raw)
+        let svc = ctx.get_system_service("sensor")?
+        if svc.raw != 0u64 {
+            let sm = android.hardware.SensorManager.from_raw(svc.raw)
+            let listener = android.hardware.SensorEventListener.from_raw(act.sensor_listener_raw)
+            sm.unregister_listener_sensor_event_listener(listener)?
+        }
+        if act.sensor_active_raw != 0u64 {
+            androidx.compose.runtime.MutableIntState.from_raw(act.sensor_active_raw).set_int_value(0i32)?
+        }
+    } catch {
+        _ => (),
+    }
+}
+
 pub fn MainActivity.on_pause(act: MainActivity) needs { ns.android.runtime.Jni } {
     BeatAudio.stop_all(act.audio)
+    unregister_activity_sensor(act)
 }
 
 // ---------------------------------------------------------------------------
@@ -236,9 +279,21 @@ pub fn BloodRouteContent.call(
         composer.start_replace_group(0x53594D42i32)?
         DemoSymbolsScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
-    } else {
+    } else if target == ROUTE_ANDROID {
         composer.start_replace_group(0x414E4452i32)?
         DemoAndroidScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_VIEWS {
+        composer.start_replace_group(0x56494557i32)?
+        DemoViewsScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_SENSORS {
+        composer.start_replace_group(0x53454E53i32)?
+        DemoSensorsScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else {
+        composer.start_replace_group(0x53595354i32)?
+        DemoSystemScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
     }
     composer.end_replace_group()?
