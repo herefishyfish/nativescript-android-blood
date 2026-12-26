@@ -409,9 +409,7 @@ pub fn BeatCanvasHost.call(
         fill,
         no_req,
         BeatGridTouch {
-            sim_handle: me.handles.sim_handle,
-            rev_raw: me.handles.beat_rev_raw,
-            decor_raw: me.handles.decor_raw,
+            handles: me.handles,
         }.into_java()?,
     )?
 
@@ -419,8 +417,7 @@ pub fn BeatCanvasHost.call(
         touch_mod,
         BeatGridDraw {
             clock_raw: clock_global.raw,
-            sim_handle: me.handles.sim_handle,
-            rev_raw: me.handles.beat_rev_raw,
+            handles: me.handles,
         }.into_java()?,
         composer,
     )?
@@ -428,9 +425,7 @@ pub fn BeatCanvasHost.call(
 
 @java.lambda
 pub struct BeatGridTouch {
-    pub sim_handle: u64,
-    pub rev_raw: u64,
-    pub decor_raw: u64,
+    pub handles: AppHandles,
 }
 
 pub fn BeatGridTouch.call(
@@ -441,16 +436,16 @@ pub fn BeatGridTouch.call(
     let x = ev.get_x()?
     let y = ev.get_y()?
 
-    let slot = match move borrow_sim(me.sim_handle) {
+    let slot = match move borrow_sim(me.handles.sim_handle) {
         .Some(s) => s,
         .None => return true,
     }
     defer std.sync.Shared.release_mutex(move slot)
 
-    let changed = std.sync.Shared.with_mutex(slot) { st =>
+    let (changed, audition_voice) = std.sync.Shared.with_mutex(slot) { st =>
         if action == 1i32 || action == 3i32 {
             st.beat_last_cell = -1i32
-            false
+            (false, -1i32)
         } else if (action == 0i32 || action == 2i32) && st.beat_last_w > 1.0f32 && st.beat_last_h > 1.0f32 {
             let col = clamp_f32((x / st.beat_last_w) * 8.0f32, 0.0f32, 7.99f32).to_i32()
             let row = clamp_f32((y / st.beat_last_h) * 4.0f32, 0.0f32, 3.99f32).to_i32()
@@ -460,22 +455,25 @@ pub fn BeatGridTouch.call(
                 st.beat_paint_val = next
                 st.beat_grid[cell.to_u64()] = next
                 st.beat_last_cell = cell
-                true
+                (true, if next == 1i32 && !st.beat_muted { row } else { -1i32 })
             } else if cell != st.beat_last_cell {
                 st.beat_grid[cell.to_u64()] = st.beat_paint_val
                 st.beat_last_cell = cell
-                true
+                (true, if st.beat_paint_val == 1i32 && !st.beat_muted { row } else { -1i32 })
             } else {
-                false
+                (false, -1i32)
             }
         } else {
-            false
+            (false, -1i32)
         }
     }
 
+    if audition_voice >= 0i32 {
+        BeatAudio.trigger_voice(me.handles.audio, audition_voice)
+    }
     if changed {
-        haptic_tick(me.decor_raw)
-        let st_rev = androidx.compose.runtime.MutableIntState.from_raw(me.rev_raw)
+        haptic_tick(me.handles.decor_raw)
+        let st_rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.beat_rev_raw)
         st_rev.set_int_value(st_rev.get_int_value()? + 1i32)?
     }
     true
@@ -484,8 +482,7 @@ pub fn BeatGridTouch.call(
 @java.lambda
 pub struct BeatGridDraw {
     pub clock_raw: u64,
-    pub sim_handle: u64,
-    pub rev_raw: u64,
+    pub handles: AppHandles,
 }
 
 pub fn BeatGridDraw.call(
@@ -499,27 +496,31 @@ pub fn BeatGridDraw.call(
         return
     }
 
-    let _rev_sub = androidx.compose.runtime.MutableIntState.from_raw(me.rev_raw).get_int_value()?
+    let _rev_sub = androidx.compose.runtime.MutableIntState.from_raw(me.handles.beat_rev_raw).get_int_value()?
     let clock_obj = androidx.compose.runtime.State.from_raw(me.clock_raw).get_value()?
     let clock_sec = java.lang.Number.from_raw(clock_obj.raw).float_value()?
 
-    let slot = match move borrow_sim(me.sim_handle) {
+    let slot = match move borrow_sim(me.handles.sim_handle) {
         .Some(s) => s,
         .None => return,
     }
     defer std.sync.Shared.release_mutex(move slot)
 
-    let (grid_copy, cur_step, playing, flash) = std.sync.Shared.with_mutex(slot) { st =>
+    let (grid_copy, cur_step, playing, flash, hit_mask, muted) = std.sync.Shared.with_mutex(slot) { st =>
         st.beat_last_w = w
         st.beat_last_h = h
-        st.step_beat(clock_sec)
+        let mask = st.step_beat(clock_sec)
         let copy: Vec<i32> = []
         let k = 0u64
         while k < 32u64 {
             copy.push(st.beat_grid[k])
             k = k + 1u64
         }
-        (move copy, st.beat_step, st.beat_playing, st.beat_hit_flash)
+        (move copy, st.beat_step, st.beat_playing, st.beat_hit_flash, mask, st.beat_muted)
+    }
+
+    if hit_mask != 0i32 && !muted {
+        BeatAudio.trigger_mask(me.handles.audio, hit_mask)
     }
 
     let fill_style = androidx.compose.ui.graphics.drawscope.Fill.INSTANCE()?.as_draw_style()
@@ -617,8 +618,8 @@ pub fn BeatControlsDock.call(
         .None => return,
     }
     defer std.sync.Shared.release_mutex(move slot)
-    let (playing, bpm, preset) = std.sync.Shared.with_mutex(slot) { st =>
-        (st.beat_playing, st.beat_bpm, st.beat_preset)
+    let (playing, muted, bpm, preset) = std.sync.Shared.with_mutex(slot) { st =>
+        (st.beat_playing, st.beat_muted, st.beat_bpm, st.beat_preset)
     }
 
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
@@ -631,6 +632,7 @@ pub fn BeatControlsDock.call(
         BeatControlsCol {
             handles: me.handles,
             playing,
+            muted,
             bpm,
             preset,
         }.into_java()?,
@@ -646,6 +648,7 @@ pub fn BeatControlsDock.call(
 pub struct BeatControlsCol {
     pub handles: AppHandles,
     pub playing: bool,
+    pub muted: bool,
     pub bpm: i32,
     pub preset: i32,
 }
@@ -676,11 +679,12 @@ pub fn BeatControlsCol.call(
     draw_hairline_rule(col_rule(), composer)?
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
 
-    // Row 2: [ PLAY/STOP ] + [ CLEAR ] ... [ - ]  96 bpm  [ + ]
+    // Row 2: [ PLAY/STOP ] + [ SFX/MUTE ] + [ CLR ] ... [ - ]  96 bpm  [ + ]
     androidx.compose.foundation.layout.RowKt.row(
         BeatTransportRow {
             handles: me.handles,
             playing: me.playing,
+            muted: me.muted,
             bpm: me.bpm,
         }.into_java()?,
         androidx.compose.foundation.layout.RowKt_RowOpts {
@@ -797,6 +801,7 @@ pub fn BeatPresetTabCol.call(
 pub struct BeatTransportRow {
     pub handles: AppHandles,
     pub playing: bool,
+    pub muted: bool,
     pub bpm: i32,
 }
 
@@ -807,7 +812,7 @@ pub fn BeatTransportRow.call(
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
     androidx.compose.foundation.layout.RowKt.row(
-        BeatLeftTransport { handles: me.handles, playing: me.playing }.into_java()?,
+        BeatLeftTransport { handles: me.handles, playing: me.playing, muted: me.muted }.into_java()?,
         androidx.compose.foundation.layout.RowKt_RowOpts {
             vertical_alignment: .Some(center_v),
             ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
@@ -828,6 +833,7 @@ pub fn BeatTransportRow.call(
 pub struct BeatLeftTransport {
     pub handles: AppHandles,
     pub playing: bool,
+    pub muted: bool,
 }
 
 pub fn BeatLeftTransport.call(
@@ -843,7 +849,15 @@ pub fn BeatLeftTransport.call(
         me.handles.fonts,
         composer,
     )?
-    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.width(base_mod, 8.0f32)?, composer)?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.width(base_mod, 6.0f32)?, composer)?
+    draw_blood_key(
+        if me.muted { "MUTE" } else { "SFX" },
+        !me.muted,
+        BeatToggleMuteClick { handles: me.handles }.into_java()?,
+        me.handles.fonts,
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.width(base_mod, 6.0f32)?, composer)?
     draw_blood_key(
         "CLR",
         false,
@@ -895,11 +909,34 @@ pub struct BeatTogglePlayClick {
 pub fn BeatTogglePlayClick.call(me: BeatTogglePlayClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let slot = match move borrow_sim(me.handles.sim_handle) { .Some(s) => s, .None => return }
     defer std.sync.Shared.release_mutex(move slot)
-    std.sync.Shared.with_mutex(slot) { st =>
+    let now_playing = std.sync.Shared.with_mutex(slot) { st =>
         st.beat_playing = !st.beat_playing
         st.beat_accum = 0.0f32
+        st.beat_playing
+    }
+    if !now_playing {
+        BeatAudio.stop_all(me.handles.audio)
     }
     haptic_tap(me.handles.decor_raw)
+    bump_beat_rev(me.handles)?
+}
+
+@java.lambda
+pub struct BeatToggleMuteClick {
+    pub handles: AppHandles,
+}
+
+pub fn BeatToggleMuteClick.call(me: BeatToggleMuteClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let slot = match move borrow_sim(me.handles.sim_handle) { .Some(s) => s, .None => return }
+    defer std.sync.Shared.release_mutex(move slot)
+    let now_muted = std.sync.Shared.with_mutex(slot) { st =>
+        st.beat_muted = !st.beat_muted
+        st.beat_muted
+    }
+    if now_muted {
+        BeatAudio.stop_all(me.handles.audio)
+    }
+    haptic_tick(me.handles.decor_raw)
     bump_beat_rev(me.handles)?
 }
 

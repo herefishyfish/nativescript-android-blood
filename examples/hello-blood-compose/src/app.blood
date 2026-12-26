@@ -6,16 +6,18 @@ namespace hello_compose
 // ---------------------------------------------------------------------------
 
 @java.extend("androidx.activity.ComponentActivity")
-@java.override(on_create: "never", on_back_pressed: "never")
+@java.override(on_create: "never", on_back_pressed: "never", on_pause: "before")
 pub struct MainActivity {
     pub route_raw: u64,
     pub decor_raw: u64,
+    pub audio: BeatAudio,
 }
 
 pub fn MainActivity.default() -> MainActivity {
     MainActivity {
         route_raw: 0u64,
         decor_raw: 0u64,
+        audio: BeatAudio.empty(),
     }
 }
 
@@ -36,6 +38,8 @@ pub fn MainActivity.on_create(
 
     let fonts = load_blood_fonts(this)?
     let decor_raw = ns.android.runtime.Jni.new_global_ref(decor.as_raw())?.raw
+    let activity_raw = ns.android.runtime.Jni.new_global_ref(this.as_raw())?.raw
+    let audio = BeatAudio.init()
 
     let route_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(ROUTE_HOME)?
     let home_pulses_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
@@ -52,10 +56,12 @@ pub fn MainActivity.on_create(
     let scope_wave_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
     let sym_sel_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(-1i32)?
     let sym_filter_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let jni_hits_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
 
     let route_raw = ns.android.runtime.Jni.new_global_ref(route_st.as_raw())?.raw
     act.route_raw = route_raw
     act.decor_raw = decor_raw
+    act.audio = audio
 
     let handles = AppHandles {
         route_raw,
@@ -73,7 +79,10 @@ pub fn MainActivity.on_create(
         scope_wave_raw: ns.android.runtime.Jni.new_global_ref(scope_wave_st.as_raw())?.raw,
         sym_selected_raw: ns.android.runtime.Jni.new_global_ref(sym_sel_st.as_raw())?.raw,
         sym_filter_raw: ns.android.runtime.Jni.new_global_ref(sym_filter_st.as_raw())?.raw,
+        jni_hits_raw: ns.android.runtime.Jni.new_global_ref(jni_hits_st.as_raw())?.raw,
+        activity_raw,
         decor_raw,
+        audio,
         sim_handle: create_sim_handle(),
         fonts,
     }
@@ -95,11 +104,19 @@ pub fn MainActivity.on_back_pressed(
     let cur = st.get_int_value()?
     let parent = route_parent(cur)
     if parent < 0i32 {
+        BeatAudio.stop_all(act.audio)
         MainActivity.super_on_back_pressed(this)?
     } else {
+        if cur == ROUTE_BEAT {
+            BeatAudio.stop_all(act.audio)
+        }
         haptic_tick(act.decor_raw)
         st.set_int_value(parent)?
     }
+}
+
+pub fn MainActivity.on_pause(act: MainActivity) needs { ns.android.runtime.Jni } {
+    BeatAudio.stop_all(act.audio)
 }
 
 // ---------------------------------------------------------------------------
@@ -215,9 +232,13 @@ pub fn BloodRouteContent.call(
         composer.start_replace_group(0x53434F50i32)?
         DemoScopeScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
-    } else {
+    } else if target == ROUTE_SYMBOLS {
         composer.start_replace_group(0x53594D42i32)?
         DemoSymbolsScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else {
+        composer.start_replace_group(0x414E4452i32)?
+        DemoAndroidScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
     }
     composer.end_replace_group()?

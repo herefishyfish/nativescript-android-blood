@@ -1,0 +1,632 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 06: ANDROID.BLOOD — Direct NativeScript Metadata JNI + AndroidView
+// Proves every Android platform API (Build, BatteryManager, ActivityManager,
+// AudioManager, Toast, Vibrator, AudioTrack, and classic android.widget.TextView
+// embedded inside Jetpack Compose via AndroidView) is callable from Blood.
+// ---------------------------------------------------------------------------
+
+pub struct DeviceSnapshot {
+    pub device_name: str,
+    pub os_line: str,
+    pub hardware: str,
+    pub battery_pct: i32,
+    pub ram_avail_mb: i64,
+    pub ram_total_mb: i64,
+    pub vol_cur: i32,
+    pub vol_max: i32,
+}
+
+pub fn read_device_snapshot(
+    ctx: android.content.Context,
+) -> DeviceSnapshot needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let mfr = android.os.Build.MANUFACTURER()?
+    let model = android.os.Build.MODEL()?
+    let hw = android.os.Build.HARDWARE()?
+    let rel = android.os.Build_VERSION.RELEASE()?
+    let sdk = android.os.Build_VERSION.SDK_INT()?
+
+    let bat_pct = try {
+        let svc = ctx.get_system_service("batterymanager")?
+        if svc.raw != 0u64 {
+            android.os.BatteryManager.from_raw(svc.raw).get_int_property(4i32)?
+        } else {
+            -1i32
+        }
+    } catch {
+        _ => -1i32,
+    }
+
+    let (avail_mb, total_mb) = try {
+        let svc = ctx.get_system_service("activity")?
+        if svc.raw != 0u64 {
+            let am = android.app.ActivityManager.from_raw(svc.raw)
+            let mi = android.app.ActivityManager_MemoryInfo.new()?
+            am.get_memory_info(mi)?
+            (mi.field_availMem()? / 1048576i64, mi.field_totalMem()? / 1048576i64)
+        } else {
+            (0i64, 0i64)
+        }
+    } catch {
+        _ => (0i64, 0i64),
+    }
+
+    let (v_cur, v_max) = try {
+        let svc = ctx.get_system_service("audio")?
+        if svc.raw != 0u64 {
+            let am = android.media.AudioManager.from_raw(svc.raw)
+            (am.get_stream_volume(3i32)?, am.get_stream_max_volume(3i32)?)
+        } else {
+            (0i32, 15i32)
+        }
+    } catch {
+        _ => (0i32, 15i32),
+    }
+
+    DeviceSnapshot {
+        device_name: "$mfr $model",
+        os_line: "Android $rel (API $sdk)",
+        hardware: hw,
+        battery_pct: bat_pct,
+        ram_avail_mb: avail_mb,
+        ram_total_mb: total_mb,
+        vol_cur: v_cur,
+        vol_max: v_max,
+    }
+}
+
+@java.lambda
+pub struct DemoAndroidScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoAndroidScreen.call(
+    me: DemoAndroidScreen,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoAndroidColumn { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoAndroidColumn {
+    pub handles: AppHandles,
+}
+
+pub fn DemoAndroidColumn.call(
+    me: DemoAndroidColumn,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_top_bar(
+        me.handles,
+        "<- EXAMPLES",
+        ROUTE_EXAMPLES,
+        "ANDROID.BLOOD",
+        "JNI API",
+        composer,
+    )?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let scroll_state = androidx.compose.foundation.ScrollKt.remember_scroll_state(
+        androidx.compose.foundation.ScrollKt_RememberScrollStateOpts.default(),
+        composer,
+    )?
+    let no_fling = androidx.compose.foundation.gestures.FlingBehavior.from_raw(0u64)
+    let scroll_mod = androidx.compose.foundation.ScrollKt.vertical_scroll(
+        col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
+        scroll_state,
+        true,
+        no_fling,
+        false,
+    )?
+    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        scroll_mod,
+        16.0f32,
+        14.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoAndroidBody { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(body_mod),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoAndroidBody {
+    pub handles: AppHandles,
+}
+
+pub fn DemoAndroidBody.call(
+    me: DemoAndroidBody,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    let jni_hits = androidx.compose.runtime.MutableIntState.from_raw(me.handles.jni_hits_raw).get_int_value()?
+
+    // Read live Android platform telemetry directly via NativeScript metadata JNI!
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let snap = read_device_snapshot(ctx)?
+
+    // 1. Origin banner: NativeScript Metadata -> Lock-free Atomic JNI Cache
+    androidx.compose.material3.SurfaceKt.surface(
+        AndroidOriginBanner { fonts: me.handles.fonts }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_blood_trace()),
+            border: .Some(border_1dp(col_blood_dim())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // 2. Live Android SDK Telemetry Card (Build, BatteryManager, ActivityManager, AudioManager)
+    androidx.compose.material3.SurfaceKt.surface(
+        AndroidTelemetryCard {
+            device_name: snap.device_name,
+            os_line: snap.os_line,
+            hardware: snap.hardware,
+            battery_pct: snap.battery_pct,
+            ram_avail_mb: snap.ram_avail_mb,
+            ram_total_mb: snap.ram_total_mb,
+            vol_cur: snap.vol_cur,
+            vol_max: snap.vol_max,
+            fonts: me.handles.fonts,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // 3. Direct Android Platform Triggers: Toast + Vibrator + AudioTrack Synth Chord
+    androidx.compose.material3.SurfaceKt.surface(
+        AndroidTriggersCard {
+            handles: me.handles,
+            jni_hits,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // 4. Hybrid Interop: Classic android.widget.TextView hosted inside Jetpack Compose via AndroidView!
+    androidx.compose.material3.SurfaceKt.surface(
+        AndroidClassicViewCard {
+            handles: me.handles,
+            jni_hits,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct AndroidOriginBanner {
+    pub fonts: BloodFonts,
+}
+
+pub fn AndroidOriginBanner.call(
+    me: AndroidOriginBanner,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.material3.TextKt.text(
+        "NATIVESCRIPT METADATA LAYER · every android.os / media / widget API below is called directly from Blood over lock-free cached JNI.",
+        androidx.compose.material3.TextKt_TextOpts {
+            modifier: .Some(padded),
+            color: .Some(col_ink_rim()),
+            font_size: .Some(sp(11.0f32)?),
+            font_family: .Some(font_mono(me.fonts)),
+            line_height: .Some(sp(16.0f32)?),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct AndroidTelemetryCard {
+    pub device_name: str,
+    pub os_line: str,
+    pub hardware: str,
+    pub battery_pct: i32,
+    pub ram_avail_mb: i64,
+    pub ram_total_mb: i64,
+    pub vol_cur: i32,
+    pub vol_max: i32,
+    pub fonts: BloodFonts,
+}
+
+pub fn AndroidTelemetryCard.call(
+    me: AndroidTelemetryCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        AndroidTelemetryCol {
+            device_name: me.device_name.clone(),
+            os_line: me.os_line.clone(),
+            hardware: me.hardware.clone(),
+            battery_pct: me.battery_pct,
+            ram_avail_mb: me.ram_avail_mb,
+            ram_total_mb: me.ram_total_mb,
+            vol_cur: me.vol_cur,
+            vol_max: me.vol_max,
+            fonts: me.fonts,
+        }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct AndroidTelemetryCol {
+    pub device_name: str,
+    pub os_line: str,
+    pub hardware: str,
+    pub battery_pct: i32,
+    pub ram_avail_mb: i64,
+    pub ram_total_mb: i64,
+    pub vol_cur: i32,
+    pub vol_max: i32,
+    pub fonts: BloodFonts,
+}
+
+pub fn AndroidTelemetryCol.call(
+    me: AndroidTelemetryCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.material3.TextKt.text(
+        "LIVE ANDROID SDK TELEMETRY",
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_blood_kick()),
+            font_size: .Some(sp(10.5f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            letter_spacing: .Some(sp(1.0f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 8.0f32)?, composer)?
+
+    draw_telemetry_line("Build.MODEL", me.device_name.clone(), me.fonts, composer)?
+    draw_telemetry_line("Build.VERSION", me.os_line.clone(), me.fonts, composer)?
+    draw_telemetry_line("Build.HARDWARE", me.hardware.clone(), me.fonts, composer)?
+    let bat_str = if me.battery_pct >= 0i32 { "${me.battery_pct}%" } else { "n/a" }
+    draw_telemetry_line("BatteryManager", bat_str, me.fonts, composer)?
+    draw_telemetry_line("ActivityManager", "${me.ram_avail_mb} / ${me.ram_total_mb} MB free", me.fonts, composer)?
+    draw_telemetry_line("AudioManager", "music vol ${me.vol_cur} / ${me.vol_max}", me.fonts, composer)?
+}
+
+priv fn draw_telemetry_line(
+    api_name: str,
+    val_str: str,
+    fonts: BloodFonts,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let row_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        0.0f32,
+        4.0f32,
+    )?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+    androidx.compose.foundation.layout.RowKt.row(
+        TelemetryRowContent {
+            api_name: api_name.clone(),
+            val_str: val_str.clone(),
+            fonts,
+        }.into_java()?,
+        androidx.compose.foundation.layout.RowKt_RowOpts {
+            modifier: .Some(row_mod),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct TelemetryRowContent {
+    pub api_name: str,
+    pub val_str: str,
+    pub fonts: BloodFonts,
+}
+
+pub fn TelemetryRowContent.call(
+    me: TelemetryRowContent,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.material3.TextKt.text(
+        me.api_name,
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_ink_3()),
+            font_size: .Some(sp(11.0f32)?),
+            font_family: .Some(font_mono(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.material3.TextKt.text(
+        me.val_str,
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_ink()),
+            font_size: .Some(sp(11.5f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+}
+
+// --- Direct Android SDK Triggers (Toast, Vibrator, AudioTrack Synth) ---
+
+@java.lambda
+pub struct AndroidTriggersCard {
+    pub handles: AppHandles,
+    pub jni_hits: i32,
+}
+
+pub fn AndroidTriggersCard.call(
+    me: AndroidTriggersCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        AndroidTriggersCol { handles: me.handles, jni_hits: me.jni_hits }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct AndroidTriggersCol {
+    pub handles: AppHandles,
+    pub jni_hits: i32,
+}
+
+pub fn AndroidTriggersCol.call(
+    me: AndroidTriggersCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+
+    androidx.compose.material3.TextKt.text(
+        "DIRECT ANDROID API CALLS  (${format_pad3(me.jni_hits)} FIRED)",
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_ink_2()),
+            font_size: .Some(sp(10.5f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            letter_spacing: .Some(sp(0.9f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+
+    androidx.compose.foundation.layout.RowKt.row(
+        AndroidTriggersRow { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.RowKt_RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct AndroidTriggersRow {
+    pub handles: AppHandles,
+}
+
+pub fn AndroidTriggersRow.call(
+    me: AndroidTriggersRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("TOAST", true, FireToastClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("VIBRATE", false, FireVibrateClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("SYNTH", false, FireSynthChordClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+}
+
+priv fn bump_jni_hits(handles: AppHandles) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let st = androidx.compose.runtime.MutableIntState.from_raw(handles.jni_hits_raw)
+    st.set_int_value(st.get_int_value()? + 1i32)?
+}
+
+@java.lambda
+pub struct FireToastClick {
+    pub handles: AppHandles,
+}
+
+pub fn FireToastClick.call(me: FireToastClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let toast = android.widget.Toast.make_text(ctx, "Direct Blood -> android.widget.Toast via NativeScript JNI", 0i32)?
+    toast.show()?
+    haptic_tick(me.handles.decor_raw)
+    bump_jni_hits(me.handles)?
+}
+
+@java.lambda
+pub struct FireVibrateClick {
+    pub handles: AppHandles,
+}
+
+pub fn FireVibrateClick.call(me: FireVibrateClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ctx = android.content.Context.from_raw(me.handles.activity_raw)
+    let _ = try {
+        let svc = ctx.get_system_service("vibrator")?
+        if svc.raw != 0u64 {
+            let vib = android.os.Vibrator.from_raw(svc.raw)
+            let eff = android.os.VibrationEffect.create_one_shot(55i64, -1i32)?
+            vib.vibrate(eff)?
+        }
+    } catch {
+        _ => (),
+    }
+    bump_jni_hits(me.handles)?
+}
+
+@java.lambda
+pub struct FireSynthChordClick {
+    pub handles: AppHandles,
+}
+
+pub fn FireSynthChordClick.call(me: FireSynthChordClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    BeatAudio.trigger_voice(me.handles.audio, 4i32)
+    haptic_tap(me.handles.decor_raw)
+    bump_jni_hits(me.handles)?
+}
+
+// --- Hybrid Interop: Classic android.widget.TextView inside Jetpack Compose ---
+
+@java.lambda
+pub struct AndroidClassicViewCard {
+    pub handles: AppHandles,
+    pub jni_hits: i32,
+}
+
+pub fn AndroidClassicViewCard.call(
+    me: AndroidClassicViewCard,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        12.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        AndroidClassicViewCol { handles: me.handles, jni_hits: me.jni_hits }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct AndroidClassicViewCol {
+    pub handles: AppHandles,
+    pub jni_hits: i32,
+}
+
+pub fn AndroidClassicViewCol.call(
+    me: AndroidClassicViewCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+
+    androidx.compose.material3.TextKt.text(
+        "COMPOSE + CLASSIC ANDROID VIEW INTEROP",
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_blood_kick()),
+            font_size: .Some(sp(10.5f32)?),
+            font_family: .Some(font_mono_bold(me.handles.fonts)),
+            letter_spacing: .Some(sp(0.9f32)?),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 8.0f32)?, composer)?
+
+    // Real android.widget.TextView constructed from Blood inside Compose AndroidView!
+    androidx.compose.ui.viewinterop.AndroidView_androidKt.android_view(
+        ClassicTextViewFactory {}.into_java()?,
+        androidx.compose.ui.viewinterop.AndroidView_androidKt_AndroidViewOpts {
+            modifier: .Some(fill_w),
+            on_reset: .None,
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct ClassicTextViewFactory {}
+
+pub fn ClassicTextViewFactory.call(
+    me: ClassicTextViewFactory,
+    ctx: android.content.Context,
+) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = me
+    let tv = android.widget.TextView.new(ctx)?
+    tv.set_text("android.widget.TextView instantiated directly in Blood and hosted inside Jetpack Compose via AndroidViewKt.android_view().")?
+    tv.set_text_size(12.0f32)?
+    tv.set_text_color_int(0xFFF2F2F2u32.to_i32())?
+    tv.set_background_color(0xFF141416u32.to_i32())?
+    tv.set_typeface(android.graphics.Typeface.MONOSPACE()?)?
+    tv.set_padding(28i32, 24i32, 28i32, 24i32)?
+    tv.as_view()
+}

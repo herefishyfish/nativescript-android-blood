@@ -41,7 +41,7 @@ pub fn ExamplesScreenColumn.call(
         "<- HOME",
         ROUTE_HOME,
         "EXAMPLES",
-        "05 DEMOS",
+        "06 DEMOS",
         composer,
     )?
 
@@ -159,6 +159,18 @@ pub fn ExamplesListContent.call(
         "10K LIST",
         4i32,
         ROUTE_SYMBOLS,
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+
+    draw_example_card(
+        me.handles,
+        "06",
+        "ANDROID.BLOOD",
+        "Direct NativeScript JNI: Build, Battery, Toast, AudioTrack & View",
+        "JNI API",
+        5i32,
+        ROUTE_ANDROID,
         composer,
     )?
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 16.0f32)?, composer)?
@@ -519,7 +531,7 @@ pub fn ExampleMiniGlyphDraw.call(
             prev_y = y
             s = s + 1i32
         }
-    } else {
+    } else if me.glyph_kind == 4i32 {
         // Horizontal benchmark / symbol micro-bars
         let bar_lens = [0.72f32, 0.45f32, 0.62f32, 0.34f32]
         let b = 0u64
@@ -534,6 +546,33 @@ pub fn ExampleMiniGlyphDraw.call(
                 4.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
             )?
             b = b + 1u64
+        }
+    } else {
+        // Native Android JNI chip icon (core square + pins)
+        let pad = w * 0.28f32
+        let core = w - pad * 2.0f32
+        ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+            col_blood(),
+            androidx.compose.ui.geometry.OffsetKt.offset(pad, pad)?,
+            androidx.compose.ui.geometry.SizeKt.size(core, core)?,
+            1.0f32, fill_style, no_cf, src_over,
+        )?
+        let pin = 0i32
+        while pin < 3i32 {
+            let off = w * (0.32f32 + pin.to_f32() * 0.18f32)
+            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+                col_ink_2(),
+                androidx.compose.ui.geometry.OffsetKt.offset(off, w * 0.12f32)?,
+                androidx.compose.ui.geometry.OffsetKt.offset(off, pad)?,
+                2.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+            )?
+            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+                col_ink_2(),
+                androidx.compose.ui.geometry.OffsetKt.offset(off, w - pad)?,
+                androidx.compose.ui.geometry.OffsetKt.offset(off, w * 0.88f32)?,
+                2.5f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
+            )?
+            pin = pin + 1i32
         }
     }
 }

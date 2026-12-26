@@ -11,6 +11,7 @@ pub const ROUTE_TOUCH: i32 = 3i32
 pub const ROUTE_SPRING: i32 = 4i32
 pub const ROUTE_SCOPE: i32 = 5i32
 pub const ROUTE_SYMBOLS: i32 = 6i32
+pub const ROUTE_ANDROID: i32 = 7i32
 
 /// Returns the parent route for back navigation, or -1 to let Android finish.
 pub fn route_parent(route: i32) -> i32 {
@@ -41,12 +42,18 @@ pub struct AppHandles {
     pub scope_wave_raw: u64,
     pub sym_selected_raw: u64,
     pub sym_filter_raw: u64,
+    pub jni_hits_raw: u64,
+    pub activity_raw: u64,
     pub decor_raw: u64,
+    pub audio: BeatAudio,
     pub sim_handle: u64,
     pub fonts: BloodFonts,
 }
 
 pub fn set_route(handles: AppHandles, target: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if target != ROUTE_BEAT {
+        BeatAudio.stop_all(handles.audio)
+    }
     haptic_tick(handles.decor_raw)
     androidx.compose.runtime.MutableIntState.from_raw(handles.route_raw).set_int_value(target)?
 }
@@ -74,6 +81,7 @@ pub struct SimState {
     // 01: beat.blood step sequencer (4 tracks x 8 steps = 32 cells)
     pub beat_grid: Vec<i32>,
     pub beat_playing: bool,
+    pub beat_muted: bool,
     pub beat_bpm: i32,
     pub beat_preset: i32,
     pub beat_step: i32,
@@ -188,6 +196,7 @@ pub fn SimState.new() -> SimState {
 
         beat_grid: make_preset_grid(0i32),
         beat_playing: true,
+        beat_muted: false,
         beat_bpm: 96i32,
         beat_preset: 0i32,
         beat_step: 0i32,
@@ -268,7 +277,7 @@ pub fn SimState.step_home(mut st: SimState, clock_sec: f32) {
     }
 }
 
-pub fn SimState.step_beat(mut st: SimState, clock_sec: f32) {
+pub fn SimState.step_beat(mut st: SimState, clock_sec: f32) -> i32 {
     let dt = if st.beat_last_clock < 0.0f32 {
         0.016f32
     } else {
@@ -281,7 +290,7 @@ pub fn SimState.step_beat(mut st: SimState, clock_sec: f32) {
         st.beat_hit_flash = max_f32(0.0f32, st.beat_hit_flash - dt * 4.5f32)
     }
     if !st.beat_playing {
-        return
+        return 0i32
     }
     // 8th-note step period: 60 / (bpm * 2)
     let step_dur = 30.0f32 / st.beat_bpm.to_f32()
@@ -292,13 +301,18 @@ pub fn SimState.step_beat(mut st: SimState, clock_sec: f32) {
             st.beat_accum = 0.0f32
         }
         st.beat_step = (st.beat_step + 1i32) % 8i32
-        // Check if any track fires on this step for flash accent
         let s = st.beat_step.to_u64()
-        let active = st.beat_grid[s] + st.beat_grid[8u64 + s] + st.beat_grid[16u64 + s] + st.beat_grid[24u64 + s]
-        if active > 0i32 {
+        let mask = 0i32
+        if st.beat_grid[s] != 0i32 { mask = mask | 1i32 }
+        if st.beat_grid[8u64 + s] != 0i32 { mask = mask | 2i32 }
+        if st.beat_grid[16u64 + s] != 0i32 { mask = mask | 4i32 }
+        if st.beat_grid[24u64 + s] != 0i32 { mask = mask | 8i32 }
+        if mask != 0i32 {
             st.beat_hit_flash = 1.0f32
         }
+        return mask
     }
+    0i32
 }
 
 pub fn SimState.apply_preset(mut st: SimState, preset: i32) {
@@ -392,6 +406,7 @@ test "route_parent unwinds demos to examples to home to exit" {
     assert route_parent(ROUTE_SPRING) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_SCOPE) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_SYMBOLS) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_ANDROID) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_EXAMPLES) == ROUTE_HOME
     assert route_parent(ROUTE_HOME) == -1i32
 }
@@ -429,13 +444,16 @@ test "SimState beat presets match blood-lang.org pulse pattern and advance steps
     assert st.beat_grid[14u64] == 1i32
 
     let t = 0.0f32
+    let saw_hit = 0i32
     let i = 0i32
     while i < 40i32 {
-        st.step_beat(t)
+        let m = st.step_beat(t)
+        saw_hit = saw_hit | m
         t = t + 0.02f32
         i = i + 1i32
     }
     assert st.beat_step != 0i32
+    assert saw_hit != 0i32
 
     st.apply_preset(3i32)
     assert st.beat_bpm == 132i32

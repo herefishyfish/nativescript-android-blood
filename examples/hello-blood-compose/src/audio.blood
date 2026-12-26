@@ -1,0 +1,319 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// Pure-Blood ARM64 Drum & Synth DSP Engine -> android.media.AudioTrack
+// Zero audio files, zero Kotlin, zero C: every PCM16 sample is synthesized
+// in Blood and played polyphonically through NativeScript JNI metadata bindings
+// ---------------------------------------------------------------------------
+
+pub const AUDIO_SAMPLE_RATE: i32 = 22050i32
+
+/// Deterministic Xorshift32 PRNG for crisp snare & hi-hat noise bursts.
+pub fn xorshift32(state: u32) -> u32 {
+    let x = if state == 0u32 { 0x9E3779B9u32 } else { state }
+    x = x ^ (x << 13u32)
+    x = x ^ (x >> 17u32)
+    x = x ^ (x << 5u32)
+    x
+}
+
+/// Converts a u32 PRNG value to [-1.0, 1.0].
+pub fn noise_f32(rng: u32) -> f32 {
+    let u = (rng & 0xFFFFu32).to_f32() / 32768.0f32
+    u - 1.0f32
+}
+
+/// Fast exp(-x) approximation for positive x >= 0 (Padé / rational decay curve).
+pub fn decay_exp(x: f32) -> f32 {
+    if x <= 0.0f32 {
+        return 1.0f32
+    }
+    if x > 14.0f32 {
+        return 0.0f32
+    }
+    let y = 1.0f32 + x + 0.5f32 * x * x + 0.1666667f32 * x * x * x + 0.0416667f32 * x * x * x * x
+    1.0f32 / y
+}
+
+/// Soft-clip saturator keeping PCM samples punchy and distortion-clean in [-1, 1].
+pub fn soft_clip(x: f32) -> f32 {
+    let clamped = clamp_f32(x, -2.5f32, 2.5f32)
+    clamped / (1.0f32 + abs_f32(clamped) * 0.45f32)
+}
+
+pub fn sample_to_i16(x: f32) -> i16 {
+    let c = clamp_f32(x, -0.98f32, 0.98f32)
+    (c * 32000.0f32).to_i32().to_i16()
+}
+
+/// Synthesizes a punchy 808/909 kick drum (pitch sweep 165Hz -> 44Hz).
+pub fn synth_kick_pcm(sample_rate: i32) -> Vec<i16> {
+    let n = (sample_rate * 18i32) / 100i32 // 180ms
+    let out: Vec<i16> = []
+    let sr = sample_rate.to_f32()
+    let phase = 0.0f32
+    let i = 0i32
+    while i < n {
+        let t = i.to_f32() / sr
+        let freq = 44.0f32 + 125.0f32 * decay_exp(t * 42.0f32)
+        phase = phase + (TWO_PI_F32 * freq) / sr
+        let body_env = decay_exp(t * 16.0f32)
+        let click_env = decay_exp(t * 220.0f32)
+        let fade_out = if i > n - 80i32 { (n - i).to_f32() / 80.0f32 } else { 1.0f32 }
+        let s = (sin_f32(phase) * body_env * 1.15f32 + sin_f32(phase * 3.5f32) * click_env * 0.45f32) * fade_out
+        out.push(sample_to_i16(soft_clip(s)))
+        i = i + 1i32
+    }
+    out
+}
+
+/// Synthesizes a tight industrial snare (185Hz body + snappy filtered noise).
+pub fn synth_snare_pcm(sample_rate: i32) -> Vec<i16> {
+    let n = (sample_rate * 15i32) / 100i32 // 150ms
+    let out: Vec<i16> = []
+    let sr = sample_rate.to_f32()
+    let phase = 0.0f32
+    let rng = 0x51A2E001u32
+    let prev_n = 0.0f32
+    let i = 0i32
+    while i < n {
+        let t = i.to_f32() / sr
+        let freq = 135.0f32 + 70.0f32 * decay_exp(t * 50.0f32)
+        phase = phase + (TWO_PI_F32 * freq) / sr
+        rng = xorshift32(rng)
+        let raw_n = noise_f32(rng)
+        let hp_n = raw_n - prev_n * 0.65f32
+        prev_n = raw_n
+        let body = sin_f32(phase) * decay_exp(t * 28.0f32) * 0.62f32
+        let snap = hp_n * decay_exp(t * 22.0f32) * 0.85f32
+        let fade_out = if i > n - 80i32 { (n - i).to_f32() / 80.0f32 } else { 1.0f32 }
+        out.push(sample_to_i16(soft_clip((body + snap) * fade_out)))
+        i = i + 1i32
+    }
+    out
+}
+
+/// Synthesizes a crisp metallic closed hi-hat.
+pub fn synth_hat_pcm(sample_rate: i32) -> Vec<i16> {
+    let n = (sample_rate * 6i32) / 100i32 // 60ms
+    let out: Vec<i16> = []
+    let sr = sample_rate.to_f32()
+    let rng = 0x7A70BEEFu32
+    let prev = 0.0f32
+    let i = 0i32
+    while i < n {
+        let t = i.to_f32() / sr
+        rng = xorshift32(rng)
+        let raw = noise_f32(rng)
+        let hp = raw - prev * 0.88f32
+        prev = raw
+        let metal = sin_f32(TWO_PI_F32 * 3420.0f32 * t) * 0.22f32
+            + sin_f32(TWO_PI_F32 * 5180.0f32 * t) * 0.18f32
+            + sin_f32(TWO_PI_F32 * 7310.0f32 * t) * 0.14f32
+        let env = decay_exp(t * 68.0f32)
+        let fade_out = if i > n - 50i32 { (n - i).to_f32() / 50.0f32 } else { 1.0f32 }
+        out.push(sample_to_i16(soft_clip((hp * 0.72f32 + metal) * env * fade_out)))
+        i = i + 1i32
+    }
+    out
+}
+
+/// Synthesizes a dark sub-heavy analog Blood bass pluck (65.4Hz C2 + harmonics).
+pub fn synth_bass_pcm(sample_rate: i32) -> Vec<i16> {
+    let n = (sample_rate * 21i32) / 100i32 // 210ms
+    let out: Vec<i16> = []
+    let sr = sample_rate.to_f32()
+    let i = 0i32
+    while i < n {
+        let t = i.to_f32() / sr
+        let f = 65.41f32
+        let attack = clamp_f32(t * 250.0f32, 0.0f32, 1.0f32)
+        let env = attack * decay_exp(t * 11.5f32)
+        let bright = decay_exp(t * 32.0f32)
+        let s = sin_f32(TWO_PI_F32 * f * t) * 0.82f32
+            + sin_f32(TWO_PI_F32 * f * 2.0f32 * t) * (0.34f32 * bright)
+            + sin_f32(TWO_PI_F32 * f * 3.0f32 * t) * (0.18f32 * bright)
+        let fade_out = if i > n - 90i32 { (n - i).to_f32() / 90.0f32 } else { 1.0f32 }
+        out.push(sample_to_i16(soft_clip(s * env * fade_out * 1.15f32)))
+        i = i + 1i32
+    }
+    out
+}
+
+/// Synthesizes a dark crimson A-minor-9th chord stab for the JNI audio demo.
+pub fn synth_chord_pcm(sample_rate: i32) -> Vec<i16> {
+    let n = (sample_rate * 34i32) / 100i32 // 340ms
+    let out: Vec<i16> = []
+    let sr = sample_rate.to_f32()
+    let i = 0i32
+    while i < n {
+        let t = i.to_f32() / sr
+        let attack = clamp_f32(t * 120.0f32, 0.0f32, 1.0f32)
+        let env = attack * decay_exp(t * 7.5f32)
+        let s = sin_f32(TWO_PI_F32 * 220.00f32 * t) * 0.34f32
+            + sin_f32(TWO_PI_F32 * 261.63f32 * t) * 0.28f32
+            + sin_f32(TWO_PI_F32 * 329.63f32 * t) * 0.24f32
+            + sin_f32(TWO_PI_F32 * 493.88f32 * t) * 0.18f32
+        let fade_out = if i > n - 120i32 { (n - i).to_f32() / 120.0f32 } else { 1.0f32 }
+        out.push(sample_to_i16(soft_clip(s * env * fade_out)))
+        i = i + 1i32
+    }
+    out
+}
+
+/// Holds 5 static-mode Android AudioTrack GlobalRefs (kick, snare, hat, bass, chord).
+@derive(Copy)
+pub struct BeatAudio {
+    pub kick_raw: u64,
+    pub snare_raw: u64,
+    pub hat_raw: u64,
+    pub bass_raw: u64,
+    pub chord_raw: u64,
+}
+
+pub fn BeatAudio.empty() -> BeatAudio {
+    BeatAudio {
+        kick_raw: 0u64,
+        snare_raw: 0u64,
+        hat_raw: 0u64,
+        bass_raw: 0u64,
+        chord_raw: 0u64,
+    }
+}
+
+priv fn build_static_track(
+    pcm: Vec<i16>,
+) -> u64 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let n = pcm.len()
+    let byte_len = (n * 2u64).to_i32()
+    let buf = java.nio.ByteBuffer.allocate_direct(byte_len)?
+    let le = java.nio.ByteOrder.LITTLE_ENDIAN()?
+    let ordered = buf.order_byte_order(le)?
+    ns.android.runtime.Jni.delete_local_ref(ordered.as_raw())
+
+    let i = 0u64
+    while i < n {
+        let ret = buf.put_short_int_short((i * 2u64).to_i32(), pcm[i])?
+        ns.android.runtime.Jni.delete_local_ref(ret.as_raw())
+        i = i + 1u64
+    }
+    let rw = buf.rewind()?
+    ns.android.runtime.Jni.delete_local_ref(rw.as_raw())
+
+    // AudioAttributes: USAGE_MEDIA (1), CONTENT_TYPE_MUSIC (2)
+    let ab = android.media.AudioAttributes_Builder.new()?
+    let ab1 = ab.set_usage(1i32)?
+    let ab2 = ab1.set_content_type(2i32)?
+    let attrs = ab2.build()?
+
+    // AudioFormat: ENCODING_PCM_16BIT (2), 22050Hz, CHANNEL_OUT_MONO (4)
+    let fb = android.media.AudioFormat_Builder.new()?
+    let fb1 = fb.set_encoding(2i32)?
+    let fb2 = fb1.set_sample_rate(AUDIO_SAMPLE_RATE)?
+    let fb3 = fb2.set_channel_mask(4i32)?
+    let fmt = fb3.build()?
+
+    // MODE_STATIC (0), AUDIO_SESSION_ID_GENERATE (0)
+    let track = android.media.AudioTrack.new(attrs, fmt, byte_len, 0i32, 0i32)?
+    let _written = track.write(buf, byte_len, 0i32)?
+    ns.android.runtime.Jni.delete_local_ref(buf.as_raw())
+    ns.android.runtime.Jni.new_global_ref(track.as_raw())?.raw
+}
+
+pub fn BeatAudio.init() -> BeatAudio needs { ns.android.runtime.Jni } {
+    let kick = try { build_static_track(synth_kick_pcm(AUDIO_SAMPLE_RATE))? } catch { _ => 0u64 }
+    let snare = try { build_static_track(synth_snare_pcm(AUDIO_SAMPLE_RATE))? } catch { _ => 0u64 }
+    let hat = try { build_static_track(synth_hat_pcm(AUDIO_SAMPLE_RATE))? } catch { _ => 0u64 }
+    let bass = try { build_static_track(synth_bass_pcm(AUDIO_SAMPLE_RATE))? } catch { _ => 0u64 }
+    let chord = try { build_static_track(synth_chord_pcm(AUDIO_SAMPLE_RATE))? } catch { _ => 0u64 }
+    BeatAudio {
+        kick_raw: kick,
+        snare_raw: snare,
+        hat_raw: hat,
+        bass_raw: bass,
+        chord_raw: chord,
+    }
+}
+
+priv fn trigger_raw_track(raw: u64) needs { ns.android.runtime.Jni } {
+    if raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let t = android.media.AudioTrack.from_raw(raw)
+        if t.get_state()? == 1i32 {
+            t.stop()?
+            let _ = t.reload_static_data()?
+            t.play()?
+        }
+    } catch {
+        _ => (),
+    }
+}
+
+priv fn stop_raw_track(raw: u64) needs { ns.android.runtime.Jni } {
+    if raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let t = android.media.AudioTrack.from_raw(raw)
+        if t.get_state()? == 1i32 {
+            t.stop()?
+        }
+    } catch {
+        _ => (),
+    }
+}
+
+pub fn BeatAudio.trigger_voice(audio: BeatAudio, voice: i32) needs { ns.android.runtime.Jni } {
+    if voice == 0i32 {
+        trigger_raw_track(audio.kick_raw)
+    } else if voice == 1i32 {
+        trigger_raw_track(audio.snare_raw)
+    } else if voice == 2i32 {
+        trigger_raw_track(audio.hat_raw)
+    } else if voice == 3i32 {
+        trigger_raw_track(audio.bass_raw)
+    } else if voice == 4i32 {
+        trigger_raw_track(audio.chord_raw)
+    }
+}
+
+pub fn BeatAudio.trigger_mask(audio: BeatAudio, mask: i32) needs { ns.android.runtime.Jni } {
+    if (mask & 1i32) != 0i32 { trigger_raw_track(audio.kick_raw) }
+    if (mask & 2i32) != 0i32 { trigger_raw_track(audio.snare_raw) }
+    if (mask & 4i32) != 0i32 { trigger_raw_track(audio.hat_raw) }
+    if (mask & 8i32) != 0i32 { trigger_raw_track(audio.bass_raw) }
+}
+
+pub fn BeatAudio.stop_all(audio: BeatAudio) needs { ns.android.runtime.Jni } {
+    stop_raw_track(audio.kick_raw)
+    stop_raw_track(audio.snare_raw)
+    stop_raw_track(audio.hat_raw)
+    stop_raw_track(audio.bass_raw)
+    stop_raw_track(audio.chord_raw)
+}
+
+test "pure-Blood drum and chord synthesizers generate bounded non-silent PCM16" {
+    let kick = synth_kick_pcm(22050i32)
+    let snare = synth_snare_pcm(22050i32)
+    let hat = synth_hat_pcm(22050i32)
+    let bass = synth_bass_pcm(22050i32)
+    let chord = synth_chord_pcm(22050i32)
+
+    assert kick.len() > 3000u64
+    assert snare.len() > 2500u64
+    assert hat.len() > 1000u64
+    assert bass.len() > 4000u64
+    assert chord.len() > 6000u64
+
+    let peak_k = 0i32
+    for s in kick {
+        let a = if s < 0i16 { -s.to_i32() } else { s.to_i32() }
+        if a > peak_k { peak_k = a }
+    }
+    assert peak_k > 10000i32 && peak_k <= 32767i32
+    // Verify tail decays cleanly near zero (zero click)
+    let tail_k = kick[kick.len() - 1u64].to_i32()
+    assert tail_k > -400i32 && tail_k < 400i32
+}
