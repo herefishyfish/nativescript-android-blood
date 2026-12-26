@@ -12,7 +12,7 @@ NativeScript publishes a metadata generator that describes every Android SDK cla
 
 Install these tools before building:
 
-- Blood `0.0.22` (`blood` on `PATH`, or `BLOOD_BIN` pointing to the binary).
+- Blood `0.0.23` (`blood` on `PATH`, or `BLOOD_BIN` pointing to the binary).
 - JDK 17 or 21, with `JAVA_HOME` set. Gradle 8.9 does not run on JDK 25.
 - Android SDK platform 35 and NDK `27.3.13750724` (or another NDK from r26 onward), with `ANDROID_HOME` set.
 - On Windows, Visual Studio Build Tools with the C++ desktop workload and Windows SDK libraries so Blood can link the host `ns-blood-gen.exe` tool. If `clang.exe` and `lld-link.exe` are not on `PATH`, `android-host/gradle/blood.gradle` falls back to the NDK copy of `clang.exe` and `ld.lld.exe` and discovers MSVC and Windows SDK `LIB` folders automatically.
