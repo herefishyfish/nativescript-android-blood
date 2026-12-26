@@ -1,0 +1,460 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// App routing & lock-minimal native std.hot physics/touch simulation state
+// ---------------------------------------------------------------------------
+
+pub const ROUTE_HOME: i32 = 0i32
+pub const ROUTE_EXAMPLES: i32 = 1i32
+pub const ROUTE_BEAT: i32 = 2i32
+pub const ROUTE_TOUCH: i32 = 3i32
+pub const ROUTE_SPRING: i32 = 4i32
+pub const ROUTE_SCOPE: i32 = 5i32
+pub const ROUTE_SYMBOLS: i32 = 6i32
+
+/// Returns the parent route for back navigation, or -1 to let Android finish.
+pub fn route_parent(route: i32) -> i32 {
+    if route == ROUTE_HOME {
+        -1i32
+    } else if route == ROUTE_EXAMPLES {
+        ROUTE_HOME
+    } else {
+        ROUTE_EXAMPLES
+    }
+}
+
+/// Stable JNI GlobalRef + native std.hot handles created once in MainActivity.on_create.
+@derive(Copy)
+pub struct AppHandles {
+    pub route_raw: u64,
+    pub home_pulses_raw: u64,
+    pub beat_rev_raw: u64,
+    pub field_mode_raw: u64,
+    pub field_frozen_raw: u64,
+    pub field_hud_raw: u64,
+    pub spring_preset_raw: u64,
+    pub spring_stiff_raw: u64,
+    pub spring_expanded_raw: u64,
+    pub spring_throws_raw: u64,
+    pub scope_slider_raw: u64,
+    pub scope_orbit_raw: u64,
+    pub scope_wave_raw: u64,
+    pub sym_selected_raw: u64,
+    pub sym_filter_raw: u64,
+    pub decor_raw: u64,
+    pub sim_handle: u64,
+    pub fonts: BloodFonts,
+}
+
+pub fn set_route(handles: AppHandles, target: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    haptic_tick(handles.decor_raw)
+    androidx.compose.runtime.MutableIntState.from_raw(handles.route_raw).set_int_value(target)?
+}
+
+/// Native simulation state stored in `std.hot` so 90Hz GPU draws and 120Hz
+/// MotionEvents allocate zero JVM objects.
+pub struct SimState {
+    // Home Ink Chamber spring droplet & expanding ripples (6 slots)
+    pub home_dx: f32,
+    pub home_dy: f32,
+    pub home_vx: f32,
+    pub home_vy: f32,
+    pub home_tx: f32,
+    pub home_ty: f32,
+    pub home_touching: bool,
+    pub home_pulses: i32,
+    pub home_last_w: f32,
+    pub home_last_h: f32,
+    pub home_last_clock: f32,
+    pub rip_x: Vec<f32>,
+    pub rip_y: Vec<f32>,
+    pub rip_age: Vec<f32>,
+    pub rip_cursor: i32,
+
+    // 01: beat.blood step sequencer (4 tracks x 8 steps = 32 cells)
+    pub beat_grid: Vec<i32>,
+    pub beat_playing: bool,
+    pub beat_bpm: i32,
+    pub beat_preset: i32,
+    pub beat_step: i32,
+    pub beat_accum: f32,
+    pub beat_last_clock: f32,
+    pub beat_hit_flash: f32,
+    pub beat_last_w: f32,
+    pub beat_last_h: f32,
+    pub beat_paint_val: i32,
+    pub beat_last_cell: i32,
+
+    // 02: field.blood multitouch vector field (up to 5 simultaneous pointers)
+    pub pt_active: Vec<i32>,
+    pub pt_x: Vec<f32>,
+    pub pt_y: Vec<f32>,
+    pub pt_p: Vec<f32>,
+    pub field_count: i32,
+    pub field_peak: i32,
+    pub field_last_w: f32,
+    pub field_last_h: f32,
+    pub field_wave_x: f32,
+    pub field_wave_y: f32,
+    pub field_wave_age: f32,
+
+    // 03: spring.blood interruptible drag-throw physics lab
+    pub sp_x: f32,
+    pub sp_y: f32,
+    pub sp_vx: f32,
+    pub sp_vy: f32,
+    pub sp_dragging: bool,
+    pub sp_last_px: f32,
+    pub sp_last_py: f32,
+    pub sp_last_clock: f32,
+    pub sp_throws: i32,
+
+    // 04: scope.blood touch scrub state
+    pub sc_touching: bool,
+    pub sc_mod: f32,
+    pub sc_last_w: f32,
+    pub sc_last_h: f32,
+}
+
+pub fn make_preset_grid(preset: i32) -> Vec<i32> {
+    if preset == 0i32 {
+        // "pulse" — exact pattern from blood-lang.org beat-still.png!
+        // kick:  1 . . 1 . 1 . .
+        // snare: . . 1 . . . 1 .
+        // hat:   1 . 1 . 1 . 1 1
+        // bass:  1 . . 1 . . . 1
+        [
+            1i32, 0i32, 0i32, 1i32, 0i32, 1i32, 0i32, 0i32,
+            0i32, 0i32, 1i32, 0i32, 0i32, 0i32, 1i32, 0i32,
+            1i32, 0i32, 1i32, 0i32, 1i32, 0i32, 1i32, 1i32,
+            1i32, 0i32, 0i32, 1i32, 0i32, 0i32, 0i32, 1i32,
+        ]
+    } else if preset == 1i32 {
+        // "heartbeat" — lub-dub synced crimson pulse
+        [
+            1i32, 1i32, 0i32, 0i32, 1i32, 1i32, 0i32, 0i32,
+            0i32, 0i32, 0i32, 1i32, 0i32, 0i32, 0i32, 1i32,
+            1i32, 0i32, 1i32, 0i32, 1i32, 0i32, 1i32, 0i32,
+            1i32, 1i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32,
+        ]
+    } else if preset == 2i32 {
+        // "drip" — sparse syncopated industrial groove
+        [
+            1i32, 0i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32,
+            0i32, 0i32, 0i32, 1i32, 0i32, 0i32, 1i32, 0i32,
+            0i32, 1i32, 0i32, 1i32, 0i32, 1i32, 0i32, 1i32,
+            1i32, 0i32, 1i32, 0i32, 0i32, 0i32, 1i32, 0i32,
+        ]
+    } else {
+        // "rush" — 132 bpm dense driving break
+        [
+            1i32, 0i32, 1i32, 0i32, 1i32, 0i32, 1i32, 0i32,
+            0i32, 1i32, 0i32, 1i32, 0i32, 1i32, 0i32, 1i32,
+            1i32, 1i32, 1i32, 0i32, 1i32, 1i32, 1i32, 1i32,
+            1i32, 0i32, 1i32, 1i32, 0i32, 1i32, 0i32, 1i32,
+        ]
+    }
+}
+
+pub fn preset_default_bpm(preset: i32) -> i32 {
+    if preset == 0i32 {
+        96i32
+    } else if preset == 1i32 {
+        78i32
+    } else if preset == 2i32 {
+        88i32
+    } else {
+        132i32
+    }
+}
+
+pub fn SimState.new() -> SimState {
+    SimState {
+        home_dx: 0.0f32,
+        home_dy: 0.0f32,
+        home_vx: 0.0f32,
+        home_vy: 0.0f32,
+        home_tx: 0.5f32,
+        home_ty: 0.5f32,
+        home_touching: false,
+        home_pulses: 0i32,
+        home_last_w: 800.0f32,
+        home_last_h: 800.0f32,
+        home_last_clock: -1.0f32,
+        rip_x: [0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32],
+        rip_y: [0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32],
+        rip_age: [2.0f32, 2.0f32, 2.0f32, 2.0f32, 2.0f32, 2.0f32],
+        rip_cursor: 0i32,
+
+        beat_grid: make_preset_grid(0i32),
+        beat_playing: true,
+        beat_bpm: 96i32,
+        beat_preset: 0i32,
+        beat_step: 0i32,
+        beat_accum: 0.0f32,
+        beat_last_clock: -1.0f32,
+        beat_hit_flash: 0.0f32,
+        beat_last_w: 900.0f32,
+        beat_last_h: 640.0f32,
+        beat_paint_val: 1i32,
+        beat_last_cell: -1i32,
+
+        pt_active: [0i32, 0i32, 0i32, 0i32, 0i32],
+        pt_x: [0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32],
+        pt_y: [0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32],
+        pt_p: [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32],
+        field_count: 0i32,
+        field_peak: 0i32,
+        field_last_w: 900.0f32,
+        field_last_h: 900.0f32,
+        field_wave_x: 0.5f32,
+        field_wave_y: 0.5f32,
+        field_wave_age: 2.0f32,
+
+        sp_x: 0.0f32,
+        sp_y: 0.0f32,
+        sp_vx: 0.0f32,
+        sp_vy: 0.0f32,
+        sp_dragging: false,
+        sp_last_px: 0.0f32,
+        sp_last_py: 0.0f32,
+        sp_last_clock: -1.0f32,
+        sp_throws: 0i32,
+
+        sc_touching: false,
+        sc_mod: 0.5f32,
+        sc_last_w: 900.0f32,
+        sc_last_h: 520.0f32,
+    }
+}
+
+pub fn SimState.spawn_ripple(mut st: SimState, nx: f32, ny: f32) {
+    let idx = (st.rip_cursor % 6i32).to_u64()
+    st.rip_x[idx] = clamp_f32(nx, 0.0f32, 1.0f32)
+    st.rip_y[idx] = clamp_f32(ny, 0.0f32, 1.0f32)
+    st.rip_age[idx] = 0.0f32
+    st.rip_cursor = (st.rip_cursor + 1i32) % 6i32
+    st.home_pulses = st.home_pulses + 1i32
+}
+
+pub fn SimState.step_home(mut st: SimState, clock_sec: f32) {
+    let dt = if st.home_last_clock < 0.0f32 {
+        0.016f32
+    } else {
+        let raw = clock_sec - st.home_last_clock
+        let wrapped = if raw < -1.0f32 { raw + 10.0f32 } else { raw }
+        clamp_f32(wrapped, 0.001f32, 0.05f32)
+    }
+    st.home_last_clock = clock_sec
+
+    let target_x = if st.home_touching { (st.home_tx - 0.5f32) * 1.15f32 } else { 0.0f32 }
+    let target_y = if st.home_touching { (st.home_ty - 0.5f32) * 1.15f32 } else { 0.0f32 }
+
+    let k = if st.home_touching { 210.0f32 } else { 88.0f32 }
+    let c = if st.home_touching { 16.0f32 } else { 6.2f32 }
+    let ax = (target_x - st.home_dx) * k - st.home_vx * c
+    let ay = (target_y - st.home_dy) * k - st.home_vy * c
+    st.home_vx = st.home_vx + ax * dt
+    st.home_vy = st.home_vy + ay * dt
+    st.home_dx = clamp_f32(st.home_dx + st.home_vx * dt, -0.75f32, 0.75f32)
+    st.home_dy = clamp_f32(st.home_dy + st.home_vy * dt, -0.75f32, 0.75f32)
+
+    let i = 0u64
+    while i < 6u64 {
+        if st.rip_age[i] < 2.2f32 {
+            st.rip_age[i] = st.rip_age[i] + dt * 0.72f32
+        }
+        i = i + 1u64
+    }
+}
+
+pub fn SimState.step_beat(mut st: SimState, clock_sec: f32) {
+    let dt = if st.beat_last_clock < 0.0f32 {
+        0.016f32
+    } else {
+        let raw = clock_sec - st.beat_last_clock
+        let wrapped = if raw < -1.0f32 { raw + 10.0f32 } else { raw }
+        clamp_f32(wrapped, 0.001f32, 0.06f32)
+    }
+    st.beat_last_clock = clock_sec
+    if st.beat_hit_flash > 0.0f32 {
+        st.beat_hit_flash = max_f32(0.0f32, st.beat_hit_flash - dt * 4.5f32)
+    }
+    if !st.beat_playing {
+        return
+    }
+    // 8th-note step period: 60 / (bpm * 2)
+    let step_dur = 30.0f32 / st.beat_bpm.to_f32()
+    st.beat_accum = st.beat_accum + dt
+    if st.beat_accum >= step_dur {
+        st.beat_accum = st.beat_accum - step_dur
+        if st.beat_accum > step_dur {
+            st.beat_accum = 0.0f32
+        }
+        st.beat_step = (st.beat_step + 1i32) % 8i32
+        // Check if any track fires on this step for flash accent
+        let s = st.beat_step.to_u64()
+        let active = st.beat_grid[s] + st.beat_grid[8u64 + s] + st.beat_grid[16u64 + s] + st.beat_grid[24u64 + s]
+        if active > 0i32 {
+            st.beat_hit_flash = 1.0f32
+        }
+    }
+}
+
+pub fn SimState.apply_preset(mut st: SimState, preset: i32) {
+    let p = if preset < 0i32 || preset > 3i32 { 0i32 } else { preset }
+    st.beat_preset = p
+    st.beat_bpm = preset_default_bpm(p)
+    st.beat_grid = make_preset_grid(p)
+}
+
+pub fn SimState.step_spring(mut st: SimState, clock_sec: f32, preset: i32, stiff_norm: f32) {
+    let dt = if st.sp_last_clock < 0.0f32 {
+        0.016f32
+    } else {
+        let raw = clock_sec - st.sp_last_clock
+        let wrapped = if raw < -1.0f32 { raw + 10.0f32 } else { raw }
+        clamp_f32(wrapped, 0.001f32, 0.04f32)
+    }
+    st.sp_last_clock = clock_sec
+    if st.sp_dragging {
+        return
+    }
+    let k = 80.0f32 + clamp_f32(stiff_norm, 0.0f32, 1.0f32) * 340.0f32
+    let zeta = if preset == 0i32 {
+        0.78f32 // CRISP
+    } else if preset == 1i32 {
+        0.30f32 // BOUNCY
+    } else if preset == 2i32 {
+        1.05f32 // HEAVY
+    } else {
+        0.16f32 // RUBBER
+    }
+    let c = 2.0f32 * zeta * sqrt_f32(k)
+    // Two sub-steps for crisp high-stiffness stability
+    let half = dt * 0.5f32
+    let sub = 0i32
+    while sub < 2i32 {
+        let ax = -st.sp_x * k - st.sp_vx * c
+        let ay = -st.sp_y * k - st.sp_vy * c
+        st.sp_vx = st.sp_vx + ax * half
+        st.sp_vy = st.sp_vy + ay * half
+        st.sp_x = st.sp_x + st.sp_vx * half
+        st.sp_y = st.sp_y + st.sp_vy * half
+        sub = sub + 1i32
+    }
+    if abs_f32(st.sp_x) < 0.15f32 && abs_f32(st.sp_y) < 0.15f32 && abs_f32(st.sp_vx) < 0.5f32 && abs_f32(st.sp_vy) < 0.5f32 {
+        st.sp_x = 0.0f32
+        st.sp_y = 0.0f32
+        st.sp_vx = 0.0f32
+        st.sp_vy = 0.0f32
+    }
+}
+
+priv const SIM_STATE_KEY: std.hot.BoxKey<std.sync.Shared<std.sync.Mutex<SimState>>> =
+    std.hot.box_key<std.sync.Shared<std.sync.Mutex<SimState>>>()
+
+pub fn create_sim_handle() -> u64 {
+    let slot = std.sync.Shared.new_mutex(SimState.new())
+    match move std.hot.try_box_new_shared_with_key(move slot, SIM_STATE_KEY) {
+        .Ok(h) => h,
+        .Err(rejected) => {
+            std.sync.Shared.release_mutex(move rejected)
+            0u64
+        }
+    }
+}
+
+pub fn borrow_sim(handle: u64) -> Option<std.sync.Shared<std.sync.Mutex<SimState>>> {
+    if handle == 0u64 {
+        return .None
+    }
+    loop (spins: u64 = 0u64) {
+        match move std.hot.try_box_lease(handle, SIM_STATE_KEY) {
+            .Claimed { value } => {
+                let (lease, s) = move value
+                let cloned = std.sync.Shared.share(s)
+                std.hot.box_restore(move lease, move s)
+                break .Some(move cloned)
+            }
+            .Invalid => break .None
+            .Busy => {
+                let _ = std.u64.black_box(spins)
+                continue(spins + 1u64)
+            }
+        }
+    }
+}
+
+test "route_parent unwinds demos to examples to home to exit" {
+    assert route_parent(ROUTE_BEAT) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_TOUCH) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_SPRING) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_SCOPE) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_SYMBOLS) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_EXAMPLES) == ROUTE_HOME
+    assert route_parent(ROUTE_HOME) == -1i32
+}
+
+test "SimState home ripple and spring settle cleanly" {
+    let st = SimState.new()
+    st.spawn_ripple(0.25f32, 0.75f32)
+    assert st.home_pulses == 1i32
+    assert st.rip_age[0u64] == 0.0f32
+
+    st.home_touching = true
+    st.home_tx = 0.85f32
+    st.home_ty = 0.25f32
+    let t = 0.0f32
+    let k = 0i32
+    while k < 30i32 {
+        st.step_home(t)
+        t = t + 0.016f32
+        k = k + 1i32
+    }
+    assert st.home_dx > 0.25f32
+    assert st.home_dy < -0.15f32
+    assert st.rip_age[0u64] > 0.30f32 && st.rip_age[0u64] < 0.50f32
+}
+
+test "SimState beat presets match blood-lang.org pulse pattern and advance steps" {
+    let st = SimState.new()
+    assert st.beat_bpm == 96i32
+    // kick on steps 1, 4, 6 (0-based: 0, 3, 5)
+    assert st.beat_grid[0u64] == 1i32
+    assert st.beat_grid[3u64] == 1i32
+    assert st.beat_grid[5u64] == 1i32
+    // snare on steps 3, 7 (0-based: 10, 14)
+    assert st.beat_grid[10u64] == 1i32
+    assert st.beat_grid[14u64] == 1i32
+
+    let t = 0.0f32
+    let i = 0i32
+    while i < 40i32 {
+        st.step_beat(t)
+        t = t + 0.02f32
+        i = i + 1i32
+    }
+    assert st.beat_step != 0i32
+
+    st.apply_preset(3i32)
+    assert st.beat_bpm == 132i32
+    assert st.beat_preset == 3i32
+}
+
+test "SimState spring physics converges back to origin after throw" {
+    let st = SimState.new()
+    st.sp_x = 180.0f32
+    st.sp_y = -120.0f32
+    st.sp_vx = 250.0f32
+    st.sp_vy = -100.0f32
+    let t = 0.0f32
+    let i = 0i32
+    while i < 180i32 {
+        st.step_spring(t, 0i32, 0.55f32)
+        t = t + 0.016f32
+        i = i + 1i32
+    }
+    assert abs_f32(st.sp_x) < 1.5f32
+    assert abs_f32(st.sp_y) < 1.5f32
+}

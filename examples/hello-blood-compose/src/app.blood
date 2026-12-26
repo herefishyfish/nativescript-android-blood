@@ -1,103 +1,22 @@
 namespace hello_compose
 
 // ---------------------------------------------------------------------------
-// Pure-Blood helpers: ARM64 trig, Compose Color packing, and formatting
-// ---------------------------------------------------------------------------
-
-const PI_F32: f32 = 3.1415927f32
-const TWO_PI_F32: f32 = 6.2831853f32
-
-/// Wraps angle in radians into [-PI, PI] and computes sin(x) via a 7th-order
-/// Taylor polynomial (zero FFI, compiles straight to ARM64 FP instructions).
-pub fn sin_f32(angle: f32) -> f32 {
-    let x = angle
-    let k = (x / TWO_PI_F32).to_i32()
-    x = x - (k.to_f32() * TWO_PI_F32)
-    if x > PI_F32 {
-        x = x - TWO_PI_F32
-    } else if x < -PI_F32 {
-        x = x + TWO_PI_F32
-    }
-    let half_pi = 1.5707963f32
-    if x > half_pi {
-        x = PI_F32 - x
-    } else if x < -half_pi {
-        x = -PI_F32 - x
-    }
-    let x2 = x * x
-    x * (1.0f32 - x2 * (0.16666667f32 - x2 * (0.008333334f32 - x2 * 0.0001984127f32)))
-}
-
-pub fn cos_f32(angle: f32) -> f32 {
-    sin_f32(angle + 1.5707963f32)
-}
-
-/// Packs 8-bit sRGB channels into Compose's ULong Color representation (ARGB << 32).
-pub fn compose_rgba(r: u64, g: u64, b: u64, a: u64) -> i64 {
-    let argb = ((a & 0xFFu64) << 24u64)
-        | ((r & 0xFFu64) << 16u64)
-        | ((g & 0xFFu64) << 8u64)
-        | (b & 0xFFu64)
-    (argb << 32u64).to_i64()
-}
-
-pub fn compose_rgb(r: u64, g: u64, b: u64) -> i64 {
-    compose_rgba(r, g, b, 255u64)
-}
-
-pub fn format_harmonics(slider_val: f32) -> str {
-    let h = 1.0f32 + slider_val * 5.0f32
-    let tenths = (h * 10.0f32 + 0.5f32).to_i32()
-    let whole = tenths / 10i32
-    let frac = tenths - (whole * 10i32)
-    "Harmonics: $whole.${frac}x"
-}
-
-pub fn format_spring_stats(progress: f32, radius_dp: f32, elev_dp: f32) -> str {
-    let pct = (progress * 100.0f32 + 0.5f32).to_i32()
-    let r = (radius_dp + 0.5f32).to_i32()
-    let e = (elev_dp + 0.5f32).to_i32()
-    "Spring: $pct%  |  Radius: ${r}dp  |  Elevation: ${e}dp"
-}
-
-pub fn row_accent_color(idx: i32) -> i64 {
-    let bucket = idx % 6i32
-    if bucket == 0i32 {
-        compose_rgb(56u64, 189u64, 248u64)   // Sky 400
-    } else if bucket == 1i32 {
-        compose_rgb(167u64, 139u64, 250u64)  // Violet 400
-    } else if bucket == 2i32 {
-        compose_rgb(244u64, 114u64, 182u64)  // Pink 400
-    } else if bucket == 3i32 {
-        compose_rgb(52u64, 211u64, 153u64)   // Emerald 400
-    } else if bucket == 4i32 {
-        compose_rgb(251u64, 191u64, 36u64)   // Amber 400
-    } else {
-        compose_rgb(99u64, 102u64, 241u64)   // Indigo 500
-    }
-}
-
-/// Stable JNI GlobalRef raw handles created once in MainActivity.on_create.
-/// Passing raw u64 handles prevents GlobalRef churn during recomposition & 90Hz draw.
-@derive(Copy)
-pub struct AppHandles {
-    pub tab_raw: u64,
-    pub expanded_raw: u64,
-    pub slider_raw: u64,
-    pub orbit_raw: u64,
-    pub selected_raw: u64,
-}
-
-// ---------------------------------------------------------------------------
-// Activity entry point (100% Blood, zero Kotlin/Java app code)
+// Activity entry point + edge-to-edge dark bars + animated route Crossfade
+// 100% pure Blood, 0 Kotlin shims
 // ---------------------------------------------------------------------------
 
 @java.extend("androidx.activity.ComponentActivity")
-@java.override(on_create: "never")
-pub struct MainActivity {}
+@java.override(on_create: "never", on_back_pressed: "never")
+pub struct MainActivity {
+    pub route_raw: u64,
+    pub decor_raw: u64,
+}
 
 pub fn MainActivity.default() -> MainActivity {
-    MainActivity {}
+    MainActivity {
+        route_raw: 0u64,
+        decor_raw: 0u64,
+    }
 }
 
 pub fn MainActivity.on_create(
@@ -105,66 +24,125 @@ pub fn MainActivity.on_create(
     this: androidx.activity.ComponentActivity,
     state: Option<android.os.Bundle>,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let _ = act
     MainActivity.super_on_create(this, state)?
 
-    let tab_state = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
-    let exp_state = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
-    let slider_state = androidx.compose.runtime.PrimitiveSnapshotStateKt.mutable_float_state_of(0.36f32)?
-    let orbit_state = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(1i32)?
-    let sel_state = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(-1i32)?
+    // Configure true obsidian edge-to-edge dark system bars (#090909, light icons)
+    let win = this.get_window()?
+    androidx.core.view_.WindowCompat.set_decor_fits_system_windows(win, false)?
+    let decor = win.get_decor_view()?
+    let ctrl = androidx.core.view_.WindowInsetsControllerCompat.new(win, decor)?
+    ctrl.set_appearance_light_status_bars(false)?
+    ctrl.set_appearance_light_navigation_bars(false)?
+
+    let fonts = load_blood_fonts(this)?
+    let decor_raw = ns.android.runtime.Jni.new_global_ref(decor.as_raw())?.raw
+
+    let route_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(ROUTE_HOME)?
+    let home_pulses_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let beat_rev_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let field_mode_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let field_frozen_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let field_hud_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let spring_preset_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(1i32)?
+    let spring_stiff_st = androidx.compose.runtime.PrimitiveSnapshotStateKt.mutable_float_state_of(0.45f32)?
+    let spring_exp_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let spring_throws_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let scope_slider_st = androidx.compose.runtime.PrimitiveSnapshotStateKt.mutable_float_state_of(0.36f32)?
+    let scope_orbit_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(1i32)?
+    let scope_wave_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let sym_sel_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(-1i32)?
+    let sym_filter_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+
+    let route_raw = ns.android.runtime.Jni.new_global_ref(route_st.as_raw())?.raw
+    act.route_raw = route_raw
+    act.decor_raw = decor_raw
 
     let handles = AppHandles {
-        tab_raw: ns.android.runtime.Jni.new_global_ref(tab_state.as_raw())?.raw,
-        expanded_raw: ns.android.runtime.Jni.new_global_ref(exp_state.as_raw())?.raw,
-        slider_raw: ns.android.runtime.Jni.new_global_ref(slider_state.as_raw())?.raw,
-        orbit_raw: ns.android.runtime.Jni.new_global_ref(orbit_state.as_raw())?.raw,
-        selected_raw: ns.android.runtime.Jni.new_global_ref(sel_state.as_raw())?.raw,
+        route_raw,
+        home_pulses_raw: ns.android.runtime.Jni.new_global_ref(home_pulses_st.as_raw())?.raw,
+        beat_rev_raw: ns.android.runtime.Jni.new_global_ref(beat_rev_st.as_raw())?.raw,
+        field_mode_raw: ns.android.runtime.Jni.new_global_ref(field_mode_st.as_raw())?.raw,
+        field_frozen_raw: ns.android.runtime.Jni.new_global_ref(field_frozen_st.as_raw())?.raw,
+        field_hud_raw: ns.android.runtime.Jni.new_global_ref(field_hud_st.as_raw())?.raw,
+        spring_preset_raw: ns.android.runtime.Jni.new_global_ref(spring_preset_st.as_raw())?.raw,
+        spring_stiff_raw: ns.android.runtime.Jni.new_global_ref(spring_stiff_st.as_raw())?.raw,
+        spring_expanded_raw: ns.android.runtime.Jni.new_global_ref(spring_exp_st.as_raw())?.raw,
+        spring_throws_raw: ns.android.runtime.Jni.new_global_ref(spring_throws_st.as_raw())?.raw,
+        scope_slider_raw: ns.android.runtime.Jni.new_global_ref(scope_slider_st.as_raw())?.raw,
+        scope_orbit_raw: ns.android.runtime.Jni.new_global_ref(scope_orbit_st.as_raw())?.raw,
+        scope_wave_raw: ns.android.runtime.Jni.new_global_ref(scope_wave_st.as_raw())?.raw,
+        sym_selected_raw: ns.android.runtime.Jni.new_global_ref(sym_sel_st.as_raw())?.raw,
+        sym_filter_raw: ns.android.runtime.Jni.new_global_ref(sym_filter_st.as_raw())?.raw,
+        decor_raw,
+        sim_handle: create_sim_handle(),
+        fonts,
     }
 
-    let root = RootContent { handles }.into_java()?
+    let root = BloodRootContent { handles }.into_java()?
     let no_parent = androidx.compose.runtime.CompositionContext.from_raw(0u64)
     androidx.activity.compose.ComponentActivityKt.set_content(this, no_parent, root)?
 }
 
+pub fn MainActivity.on_back_pressed(
+    act: MainActivity,
+    this: androidx.activity.ComponentActivity,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if act.route_raw == 0u64 {
+        MainActivity.super_on_back_pressed(this)?
+        return
+    }
+    let st = androidx.compose.runtime.MutableIntState.from_raw(act.route_raw)
+    let cur = st.get_int_value()?
+    let parent = route_parent(cur)
+    if parent < 0i32 {
+        MainActivity.super_on_back_pressed(this)?
+    } else {
+        haptic_tick(act.decor_raw)
+        st.set_int_value(parent)?
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Root Material 3 Theme -> Surface -> App Shell
-// (All lambdas use `@java.lambda` — FunctionN arity, Compose $changed,
-//  argument unboxing, and kotlin.Unit return are inferred automatically!)
+// Root MaterialTheme (Blood Dark ColorScheme) -> Obsidian Surface -> Crossfade
 // ---------------------------------------------------------------------------
 
 @java.lambda
-pub struct RootContent {
+pub struct BloodRootContent {
     pub handles: AppHandles,
 }
 
-pub fn RootContent.call(
-    me: RootContent,
+pub fn BloodRootContent.call(
+    me: BloodRootContent,
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let scheme = blood_dark_color_scheme()?
     androidx.compose.material3.MaterialThemeKt.material_theme(
-        AppSurface { handles: me.handles }.into_java()?,
-        androidx.compose.material3.MaterialThemeKt_MaterialThemeOpts.default(),
+        BloodRootSurface { handles: me.handles }.into_java()?,
+        androidx.compose.material3.MaterialThemeKt_MaterialThemeOpts {
+            color_scheme: .Some(scheme),
+            ..androidx.compose.material3.MaterialThemeKt_MaterialThemeOpts.default()
+        },
         composer,
     )?
 }
 
 @java.lambda
-pub struct AppSurface {
+pub struct BloodRootSurface {
     pub handles: AppHandles,
 }
 
-pub fn AppSurface.call(
-    me: AppSurface,
+pub fn BloodRootSurface.call(
+    me: BloodRootSurface,
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
     let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
     androidx.compose.material3.SurfaceKt.surface(
-        AppShell { handles: me.handles }.into_java()?,
+        BloodRouterHost { handles: me.handles }.into_java()?,
         androidx.compose.material3.SurfaceKt_SurfaceOpts {
             modifier: .Some(fill),
-            color: .Some(compose_rgb(248u64, 250u64, 252u64)),
+            color: .Some(col_ground()),
+            content_color: .Some(col_ink()),
             ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
         },
         composer,
@@ -172,1255 +150,75 @@ pub fn AppSurface.call(
 }
 
 @java.lambda
-pub struct AppShell {
+pub struct BloodRouterHost {
     pub handles: AppHandles,
 }
 
-pub fn AppShell.call(
-    me: AppShell,
+pub fn BloodRouterHost.call(
+    me: BloodRouterHost,
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let route = androidx.compose.runtime.MutableIntState.from_raw(me.handles.route_raw).get_int_value()?
+    let boxed_route = java.lang.Integer.value_of_int(route)?
+
     let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
-    androidx.compose.foundation.layout.ColumnKt.column(
-        AppShellColumn { handles: me.handles }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-            modifier: .Some(fill),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+    let safe_mod = androidx.compose.foundation.layout.WindowInsetsPadding_androidKt.system_bars_padding(
+        androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?,
+    )?
+    let easing = androidx.compose.animation.core.EasingKt.get_fast_out_slow_in_easing()?
+    let anim_spec = androidx.compose.animation.core.AnimationSpecKt.tween(210i32, 0i32, easing)?
+
+    androidx.compose.animation.CrossfadeKt.crossfade(
+        boxed_route.as_object(),
+        BloodRouteContent { handles: me.handles }.into_java()?,
+        androidx.compose.animation.CrossfadeKt_CrossfadeOpts {
+            modifier: .Some(safe_mod),
+            animation_spec: .Some(anim_spec.as_finite_animation_spec()),
+            label: .Some("blood_route"),
         },
         composer,
     )?
 }
 
 @java.lambda
-pub struct AppShellColumn {
+pub struct BloodRouteContent {
     pub handles: AppHandles,
 }
 
-pub fn AppShellColumn.call(
-    me: AppShellColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
+pub fn BloodRouteContent.call(
+    me: BloodRouteContent,
+    target: i32,
     composer: androidx.compose.runtime.Composer,
 ) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
-
-    // Branded dark indigo header banner (with top inset room for status bar)
-    androidx.compose.material3.SurfaceKt.surface(
-        HeaderBanner {}.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(fill_w),
-            color: .Some(compose_rgb(30u64, 27u64, 75u64)),
-            shadow_elevation: .Some(4.0f32),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-
-    // Material 3 PrimaryTabRow switcher
-    let tab_state = androidx.compose.runtime.MutableIntState.from_raw(me.handles.tab_raw)
-    let active_tab = tab_state.get_int_value()?
-    androidx.compose.material3.TabRowKt.primary_tab_row(
-        active_tab,
-        TabsRowContent { tab_raw: me.handles.tab_raw, active_tab }.into_java()?,
-        androidx.compose.material3.TabRowKt_PrimaryTabRowOpts {
-            container_color: .Some(compose_rgb(255u64, 255u64, 255u64)),
-            content_color: .Some(compose_rgb(76u64, 29u64, 149u64)),
-            ..androidx.compose.material3.TabRowKt_PrimaryTabRowOpts.default()
-        },
-        composer,
-    )?
-
-    // Switch between Tab 0 (90Hz Canvas + Interruptible Springs) and Tab 1 (10k LazyColumn)
-    composer.start_replace_group(0x54414230i32)?
-    if active_tab == 0i32 {
-        composer.start_replace_group(0x50485953i32)?
-        let phys_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float(
-            androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?,
-            16.0f32,
-        )?
-        androidx.compose.foundation.layout.ColumnKt.column(
-            PhysicsTabColumn { handles: me.handles }.into_java()?,
-            androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-                modifier: .Some(phys_mod),
-                ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
-            },
-            composer,
-        )?
+    composer.start_replace_group(0x424C4430i32)?
+    if target == ROUTE_HOME {
+        composer.start_replace_group(0x484F4D45i32)?
+        HomeScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_EXAMPLES {
+        composer.start_replace_group(0x4558414Di32)?
+        ExamplesScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_BEAT {
+        composer.start_replace_group(0x42454154i32)?
+        DemoBeatScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_TOUCH {
+        composer.start_replace_group(0x4649454Ci32)?
+        DemoTouchScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_SPRING {
+        composer.start_replace_group(0x53505247i32)?
+        DemoSpringScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else if target == ROUTE_SCOPE {
+        composer.start_replace_group(0x53434F50i32)?
+        DemoScopeScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
     } else {
-        composer.start_replace_group(0x4C415A59i32)?
-        let lazy_mod = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
-        androidx.compose.foundation.layout.ColumnKt.column(
-            LazyTabColumn { handles: me.handles }.into_java()?,
-            androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-                modifier: .Some(lazy_mod),
-                ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
-            },
-            composer,
-        )?
+        composer.start_replace_group(0x53594D42i32)?
+        DemoSymbolsScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
     }
     composer.end_replace_group()?
-}
-
-// ---------------------------------------------------------------------------
-// Header Banner & Tabs
-// ---------------------------------------------------------------------------
-
-@java.lambda
-pub struct HeaderBanner {}
-
-pub fn HeaderBanner.call(
-    me: HeaderBanner,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let _ = me
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
-        base_mod,
-        20.0f32,
-        36.0f32,
-        20.0f32,
-        14.0f32,
-    )?
-    androidx.compose.foundation.layout.ColumnKt.column(
-        HeaderBannerColumn {}.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-            modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct HeaderBannerColumn {}
-
-pub fn HeaderBannerColumn.call(
-    me: HeaderBannerColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let _ = me
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    androidx.compose.material3.TextKt.text(
-        "Blood x Jetpack Compose",
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(compose_rgb(255u64, 255u64, 255u64)),
-            style: .Some(typo.get_title_large()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-    androidx.compose.material3.TextKt.text(
-        "0 Kotlin shims  |  90Hz Draw Phase  |  SubcomposeLayout",
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(compose_rgb(199u64, 210u64, 254u64)),
-            style: .Some(typo.get_body_small()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct TabsRowContent {
-    pub tab_raw: u64,
-    pub active_tab: i32,
-}
-
-pub fn TabsRowContent.call(
-    me: TabsRowContent,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.material3.TabKt.tab_boolean_function0(
-        me.active_tab == 0i32,
-        SetTabClick { tab_raw: me.tab_raw, target: 0i32 }.into_java()?,
-        androidx.compose.material3.TabKt_TabBooleanFunction0Opts {
-            text: .Some(StaticText { label: "Physics & 90Hz" }.into_java()?),
-            ..androidx.compose.material3.TabKt_TabBooleanFunction0Opts.default()
-        },
-        composer,
-    )?
-    androidx.compose.material3.TabKt.tab_boolean_function0(
-        me.active_tab == 1i32,
-        SetTabClick { tab_raw: me.tab_raw, target: 1i32 }.into_java()?,
-        androidx.compose.material3.TabKt_TabBooleanFunction0Opts {
-            text: .Some(StaticText { label: "10,000 Items" }.into_java()?),
-            ..androidx.compose.material3.TabKt_TabBooleanFunction0Opts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct SetTabClick {
-    pub tab_raw: u64,
-    pub target: i32,
-}
-
-pub fn SetTabClick.call(
-    me: SetTabClick,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.runtime.MutableIntState.from_raw(me.tab_raw).set_int_value(me.target)?
-}
-
-@java.lambda
-pub struct StaticText {
-    pub label: str,
-}
-
-pub fn StaticText.call(
-    me: StaticText,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.material3.TextKt.text(
-        me.label,
-        androidx.compose.material3.TextKt_TextOpts.default(),
-        composer,
-    )?
-}
-
-// ---------------------------------------------------------------------------
-// TAB 0: 90Hz GPU Canvas + Slider/Switch Controls + Multi-Spring Morph Card
-// ---------------------------------------------------------------------------
-
-@java.lambda
-pub struct PhysicsTabColumn {
-    pub handles: AppHandles,
-}
-
-pub fn PhysicsTabColumn.call(
-    me: PhysicsTabColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-
-    // 1. Live 90Hz GPU Canvas (isolated inside Surface so slider/card recompositions
-    //    never recreate the InfiniteTransition or WaveDraw lambda!)
-    let canvas_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(20.0f32)?
-    let canvas_mod = androidx.compose.foundation.layout.SizeKt.height(
-        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
-        196.0f32,
-    )?
-    androidx.compose.material3.SurfaceKt.surface(
-        WaveCanvasSurfaceBody {
-            slider_raw: me.handles.slider_raw,
-            orbit_raw: me.handles.orbit_raw,
-        }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(canvas_mod),
-            shape: .Some(canvas_shape.as_shape()),
-            color: .Some(compose_rgb(15u64, 23u64, 42u64)),
-            shadow_elevation: .Some(6.0f32),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.foundation.layout.SpacerKt.spacer(
-        androidx.compose.foundation.layout.SizeKt.height(base_mod, 14.0f32)?,
-        composer,
-    )?
-
-    // 2. Controls Card (Material 3 Slider + Switch in isolated recomposition scope)
-    let card_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(16.0f32)?
-    androidx.compose.material3.SurfaceKt.surface(
-        ControlsCardBody {
-            slider_raw: me.handles.slider_raw,
-            orbit_raw: me.handles.orbit_raw,
-        }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
-            shape: .Some(card_shape.as_shape()),
-            color: .Some(compose_rgb(255u64, 255u64, 255u64)),
-            shadow_elevation: .Some(2.0f32),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.foundation.layout.SpacerKt.spacer(
-        androidx.compose.foundation.layout.SizeKt.height(base_mod, 14.0f32)?,
-        composer,
-    )?
-
-    // 3. Interruptible 5-Spring Morph Card (Color + Dp + Float + AnimatedVisibility)
-    androidx.compose.material3.SurfaceKt.surface(
-        MorphCardHost { expanded_raw: me.handles.expanded_raw }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
-            color: .Some(compose_rgba(0u64, 0u64, 0u64, 0u64)),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-}
-
-// --- 90Hz GPU Draw-Phase Canvas ---
-
-@java.lambda
-pub struct WaveCanvasSurfaceBody {
-    pub slider_raw: u64,
-    pub orbit_raw: u64,
-}
-
-pub fn WaveCanvasSurfaceBody.call(
-    me: WaveCanvasSurfaceBody,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
-
-    // InfiniteTransition ticks at 90Hz on Choreographer; we NEVER read phase.get_value()
-    // during composition — only inside WaveDraw.call during Compose's GPU Draw Phase!
-    let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
-        androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
-        composer,
-    )?
-    let linear = androidx.compose.animation.core.EasingKt.get_linear_easing()?
-    let tw = androidx.compose.animation.core.AnimationSpecKt.tween(3600i32, 0i32, linear)?
-    let restart = androidx.compose.animation.core.RepeatMode.Restart()?
-    let spec = androidx.compose.animation.core.AnimationSpecKt.infinite_repeatable(
-        tw.as_duration_based_animation_spec(),
-        restart,
-        0i64,
-    )?
-    let phase_state = androidx.compose.animation.core.InfiniteTransitionKt.animate_float(
-        inf,
-        0.0f32,
-        TWO_PI_F32,
-        spec,
-        androidx.compose.animation.core.InfiniteTransitionKt_AnimateFloatOpts.default(),
-        composer,
-    )?
-    let phase_global = ns.android.runtime.Jni.new_global_ref(phase_state.as_raw())?
-
-    androidx.compose.foundation.CanvasKt.canvas(
-        fill,
-        WaveDraw {
-            phase_raw: phase_global.raw,
-            slider_raw: me.slider_raw,
-            orbit_raw: me.orbit_raw,
-        }.into_java()?,
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct WaveDraw {
-    pub phase_raw: u64,
-    pub slider_raw: u64,
-    pub orbit_raw: u64,
-}
-
-pub fn WaveDraw.call(
-    me: WaveDraw,
-    ds: androidx.compose.ui.graphics.drawscope.DrawScope,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let sz = ds.get_size()?
-    let w = androidx.compose.ui.geometry.Size.get_width(sz)?
-    let h = androidx.compose.ui.geometry.Size.get_height(sz)?
-    if w <= 1.0f32 || h <= 1.0f32 {
-        return
-    }
-
-    // Snapshot reads inside DrawScope subscribe ONLY the GPU Draw Phase (0 recompositions!)
-    let phase_val_obj = androidx.compose.runtime.State.from_raw(me.phase_raw).get_value()?
-    let phase = java.lang.Number.from_raw(phase_val_obj.raw).float_value()?
-    let slider_val = androidx.compose.runtime.MutableFloatState.from_raw(me.slider_raw).get_float_value()?
-    let show_orbits = androidx.compose.runtime.MutableIntState.from_raw(me.orbit_raw).get_int_value()? != 0i32
-
-    let harmonics = 1.0f32 + slider_val * 5.0f32
-    let mid_y = h * 0.5f32
-    let amp = h * 0.30f32
-
-    let fill_style = androidx.compose.ui.graphics.drawscope.Fill.INSTANCE()?.as_draw_style()
-    let no_pe = androidx.compose.ui.graphics.PathEffect.from_raw(0u64)
-    let no_cf = androidx.compose.ui.graphics.ColorFilter.from_raw(0u64)
-    let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
-    let round_cap = androidx.compose.ui.graphics.StrokeCap.Companion()?.get_round()?
-
-    // Subtle horizontal grid line
-    let grid_col = compose_rgba(148u64, 163u64, 184u64, 38u64)
-    let g_left = androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, mid_y)?
-    let g_right = androidx.compose.ui.geometry.OffsetKt.offset(w, mid_y)?
-    ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
-        grid_col, g_left, g_right, 2.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
-    )?
-
-    // 3 layered native-ARM64 harmonic waves (Cyan, Violet, Pink)
-    let cyan = compose_rgb(56u64, 189u64, 248u64)
-    let violet = compose_rgb(167u64, 139u64, 250u64)
-    let pink = compose_rgb(244u64, 114u64, 182u64)
-
-    let steps = 40i32
-    let inv_steps = 1.0f32 / steps.to_f32()
-    let prev_x = 0.0f32
-    let prev_y1 = mid_y
-    let prev_y2 = mid_y
-    let prev_y3 = mid_y
-
-    let i = 1i32
-    while i <= steps {
-        let t = i.to_f32() * inv_steps
-        let x = t * w
-        let env = sin_f32(t * PI_F32)
-        let theta = t * harmonics * TWO_PI_F32
-
-        let y1 = mid_y + sin_f32(theta + phase) * amp * env
-        let y2 = mid_y + sin_f32(theta * 1.5f32 - phase * 1.5f32 + 1.0f32) * (amp * 0.65f32) * env
-        let y3 = mid_y + cos_f32(theta * 2.0f32 + phase * 2.0f32) * (amp * 0.42f32) * env
-
-        let p0 = androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y3)?
-        let p1 = androidx.compose.ui.geometry.OffsetKt.offset(x, y3)?
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
-            pink, p0, p1, 3.0f32, round_cap, no_pe, 0.55f32, no_cf, src_over,
-        )?
-
-        let v0 = androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y2)?
-        let v1 = androidx.compose.ui.geometry.OffsetKt.offset(x, y2)?
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
-            violet, v0, v1, 4.5f32, round_cap, no_pe, 0.80f32, no_cf, src_over,
-        )?
-
-        let c0 = androidx.compose.ui.geometry.OffsetKt.offset(prev_x, prev_y1)?
-        let c1 = androidx.compose.ui.geometry.OffsetKt.offset(x, y1)?
-        ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
-            cyan, c0, c1, 6.0f32, round_cap, no_pe, 1.0f32, no_cf, src_over,
-        )?
-
-        prev_x = x
-        prev_y1 = y1
-        prev_y2 = y2
-        prev_y3 = y3
-        i = i + 1i32
-    }
-
-    // Optional orbiting glowing Lissajous constellation computed in ARM64 Blood
-    if show_orbits {
-        let cx = w * 0.5f32
-        let rx = w * 0.38f32
-        let ry = h * 0.34f32
-        let n = 0i32
-        while n < 10i32 {
-            let off = n.to_f32() * 0.6283185f32
-            let ox = cx + cos_f32(phase + off) * rx
-            let oy = mid_y + sin_f32(phase * harmonics * 0.5f32 + off * 2.0f32) * ry
-            let pt = androidx.compose.ui.geometry.OffsetKt.offset(ox, oy)?
-            let col = if (n % 2i32) == 0i32 { cyan } else { pink }
-            ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
-                col, 14.0f32, pt, 0.25f32, fill_style, no_cf, src_over,
-            )?
-            ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
-                compose_rgb(255u64, 255u64, 255u64), 5.5f32, pt, 0.95f32, fill_style, no_cf, src_over,
-            )?
-            n = n + 1i32
-        }
-    }
-}
-
-// --- Material 3 Slider & Switch Controls ---
-
-@java.lambda
-pub struct ControlsCardBody {
-    pub slider_raw: u64,
-    pub orbit_raw: u64,
-}
-
-pub fn ControlsCardBody.call(
-    me: ControlsCardBody,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
-        base_mod,
-        16.0f32,
-        12.0f32,
-    )?
-    androidx.compose.foundation.layout.ColumnKt.column(
-        ControlsCardColumn {
-            slider_raw: me.slider_raw,
-            orbit_raw: me.orbit_raw,
-        }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-            modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct ControlsCardColumn {
-    pub slider_raw: u64,
-    pub orbit_raw: u64,
-}
-
-pub fn ControlsCardColumn.call(
-    me: ControlsCardColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let slider_val = androidx.compose.runtime.MutableFloatState.from_raw(me.slider_raw).get_float_value()?
-    let orbit_on = androidx.compose.runtime.MutableIntState.from_raw(me.orbit_raw).get_int_value()? != 0i32
-
-    let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
-    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
-    androidx.compose.foundation.layout.RowKt.row(
-        ControlsTopRow {
-            slider_val,
-            orbit_raw: me.orbit_raw,
-            orbit_on,
-        }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
-            horizontal_arrangement: .Some(space_between),
-            vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.material3.SliderKt.slider_float_function1(
-        slider_val,
-        OnSliderChange { slider_raw: me.slider_raw }.into_java()?,
-        androidx.compose.material3.SliderKt_SliderFloatFunction1Opts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
-            ..androidx.compose.material3.SliderKt_SliderFloatFunction1Opts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct ControlsTopRow {
-    pub slider_val: f32,
-    pub orbit_raw: u64,
-    pub orbit_on: bool,
-}
-
-pub fn ControlsTopRow.call(
-    me: ControlsTopRow,
-    _scope: androidx.compose.foundation.layout.RowScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    androidx.compose.material3.TextKt.text(
-        format_harmonics(me.slider_val),
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(compose_rgb(30u64, 41u64, 59u64)),
-            style: .Some(typo.get_title_small()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-    androidx.compose.material3.SwitchKt.switch(
-        me.orbit_on,
-        OnOrbitToggle { orbit_raw: me.orbit_raw }.into_java()?,
-        androidx.compose.material3.SwitchKt_SwitchOpts.default(),
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct OnSliderChange {
-    pub slider_raw: u64,
-}
-
-pub fn OnSliderChange.call(
-    me: OnSliderChange,
-    value: f32,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    androidx.compose.runtime.MutableFloatState.from_raw(me.slider_raw).set_float_value(value)?
-}
-
-@java.lambda
-pub struct OnOrbitToggle {
-    pub orbit_raw: u64,
-}
-
-pub fn OnOrbitToggle.call(
-    me: OnOrbitToggle,
-    checked: bool,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let v = if checked { 1i32 } else { 0i32 }
-    androidx.compose.runtime.MutableIntState.from_raw(me.orbit_raw).set_int_value(v)?
-}
-
-// --- Interruptible 5-Spring Morph Card (Color + Dp + Float + AnimatedVisibility) ---
-
-@java.lambda
-pub struct MorphCardHost {
-    pub expanded_raw: u64,
-}
-
-pub fn MorphCardHost.call(
-    me: MorphCardHost,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let is_expanded = androidx.compose.runtime.MutableIntState.from_raw(me.expanded_raw).get_int_value()? != 0i32
-
-    let no_thresh = ns.android.runtime.JavaObject { raw: 0u64 }
-    let bouncy_spec = androidx.compose.animation.core.AnimationSpecKt.spring(0.55f32, 260.0f32, no_thresh)?
-    let smooth_spec = androidx.compose.animation.core.AnimationSpecKt.spring(0.85f32, 220.0f32, no_thresh)?
-
-    let target_bg = if is_expanded {
-        compose_rgb(76u64, 29u64, 149u64)
-    } else {
-        compose_rgb(237u64, 233u64, 254u64)
-    }
-    let target_fg = if is_expanded {
-        compose_rgb(255u64, 255u64, 255u64)
-    } else {
-        compose_rgb(30u64, 27u64, 75u64)
-    }
-    let target_radius = if is_expanded { 32.0f32 } else { 14.0f32 }
-    let target_elev = if is_expanded { 12.0f32 } else { 2.0f32 }
-    let target_prog = if is_expanded { 1.0f32 } else { 0.18f32 }
-
-    let bg_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
-        target_bg,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts {
-            animation_spec: .Some(smooth_spec.as_animation_spec()),
-            ..androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default()
-        },
-        composer,
-    )?
-    let fg_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
-        target_fg,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts {
-            animation_spec: .Some(smooth_spec.as_animation_spec()),
-            ..androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default()
-        },
-        composer,
-    )?
-    let rad_state = androidx.compose.animation.core.AnimateAsStateKt.animate_dp_as_state(
-        target_radius,
-        androidx.compose.animation.core.AnimateAsStateKt_AnimateDpAsStateOpts {
-            animation_spec: .Some(bouncy_spec.as_animation_spec()),
-            ..androidx.compose.animation.core.AnimateAsStateKt_AnimateDpAsStateOpts.default()
-        },
-        composer,
-    )?
-    let elev_state = androidx.compose.animation.core.AnimateAsStateKt.animate_dp_as_state(
-        target_elev,
-        androidx.compose.animation.core.AnimateAsStateKt_AnimateDpAsStateOpts {
-            animation_spec: .Some(bouncy_spec.as_animation_spec()),
-            ..androidx.compose.animation.core.AnimateAsStateKt_AnimateDpAsStateOpts.default()
-        },
-        composer,
-    )?
-    let prog_state = androidx.compose.animation.core.AnimateAsStateKt.animate_float_as_state(
-        target_prog,
-        androidx.compose.animation.core.AnimateAsStateKt_AnimateFloatAsStateOpts {
-            animation_spec: .Some(bouncy_spec.as_animation_spec()),
-            ..androidx.compose.animation.core.AnimateAsStateKt_AnimateFloatAsStateOpts.default()
-        },
-        composer,
-    )?
-
-    let bg_color = androidx.compose.ui.graphics.Color.from_raw(bg_state.get_value()?.raw).get_value()?
-    let fg_color = androidx.compose.ui.graphics.Color.from_raw(fg_state.get_value()?.raw).get_value()?
-    let radius_dp = androidx.compose.ui.unit.Dp.from_raw(rad_state.get_value()?.raw).get_value()?
-    let elev_dp = androidx.compose.ui.unit.Dp.from_raw(elev_state.get_value()?.raw).get_value()?
-    let progress = java.lang.Number.from_raw(prog_state.get_value()?.raw).float_value()?
-
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
-    let shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(radius_dp)?
-
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
-        ToggleExpanded { expanded_raw: me.expanded_raw }.into_java()?,
-        MorphCardContent {
-            is_expanded,
-            fg_color,
-            progress,
-            radius_dp,
-            elev_dp,
-        }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
-            modifier: .Some(fill_w),
-            shape: .Some(shape.as_shape()),
-            color: .Some(bg_color),
-            content_color: .Some(fg_color),
-            shadow_elevation: .Some(elev_dp),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct ToggleExpanded {
-    pub expanded_raw: u64,
-}
-
-pub fn ToggleExpanded.call(
-    me: ToggleExpanded,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let state = androidx.compose.runtime.MutableIntState.from_raw(me.expanded_raw)
-    let next = if state.get_int_value()? == 0i32 { 1i32 } else { 0i32 }
-    state.set_int_value(next)?
-}
-
-@java.lambda
-pub struct MorphCardContent {
-    pub is_expanded: bool,
-    pub fg_color: i64,
-    pub progress: f32,
-    pub radius_dp: f32,
-    pub elev_dp: f32,
-}
-
-pub fn MorphCardContent.call(
-    me: MorphCardContent,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float(base_mod, 18.0f32)?
-    androidx.compose.foundation.layout.ColumnKt.column(
-        MorphCardColumn {
-            is_expanded: me.is_expanded,
-            fg_color: me.fg_color,
-            progress: me.progress,
-            radius_dp: me.radius_dp,
-            elev_dp: me.elev_dp,
-        }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-            modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct MorphCardColumn {
-    pub is_expanded: bool,
-    pub fg_color: i64,
-    pub progress: f32,
-    pub radius_dp: f32,
-    pub elev_dp: f32,
-}
-
-pub fn MorphCardColumn.call(
-    me: MorphCardColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-
-    let heading = if me.is_expanded {
-        "Spring Morph Card  [EXPANDED]"
-    } else {
-        "Spring Morph Card  (Tap rapidly!)"
-    }
-    androidx.compose.material3.TextKt.text(
-        heading,
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(me.fg_color),
-            style: .Some(typo.get_title_medium()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.foundation.layout.SpacerKt.spacer(
-        androidx.compose.foundation.layout.SizeKt.height(base_mod, 6.0f32)?,
-        composer,
-    )?
-
-    androidx.compose.material3.TextKt.text(
-        format_spring_stats(me.progress, me.radius_dp, me.elev_dp),
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(me.fg_color),
-            style: .Some(typo.get_body_small()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.foundation.layout.SpacerKt.spacer(
-        androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?,
-        composer,
-    )?
-
-    // Spring-animated progress track & indicator
-    let clamped = if me.progress < 0.05f32 {
-        0.05f32
-    } else if me.progress > 1.0f32 {
-        1.0f32
-    } else {
-        me.progress
-    }
-    let track_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(6.0f32)?
-    let track_mod = androidx.compose.foundation.layout.SizeKt.height(
-        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
-        10.0f32,
-    )?
-    androidx.compose.material3.SurfaceKt.surface(
-        SpringBarBody { fraction: clamped, is_expanded: me.is_expanded }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(track_mod),
-            shape: .Some(track_shape.as_shape()),
-            color: .Some(compose_rgba(128u64, 128u64, 160u64, 64u64)),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-
-    // Compose AnimatedVisibility: animates enter/exit while keeping the slot table alive!
-    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
-        me.is_expanded,
-        MorphDetailsBody { fg_color: me.fg_color }.into_java()?,
-        androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct SpringBarBody {
-    pub fraction: f32,
-    pub is_expanded: bool,
-}
-
-pub fn SpringBarBody.call(
-    me: SpringBarBody,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let fill_frac = androidx.compose.foundation.layout.SizeKt.fill_max_height(
-        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, me.fraction)?,
-        1.0f32,
-    )?
-    let bar_col = if me.is_expanded {
-        compose_rgb(56u64, 189u64, 248u64)
-    } else {
-        compose_rgb(109u64, 40u64, 217u64)
-    }
-    let bar_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(6.0f32)?
-    androidx.compose.material3.SurfaceKt.surface(
-        EmptyContent {}.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(fill_frac),
-            shape: .Some(bar_shape.as_shape()),
-            color: .Some(bar_col),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct EmptyContent {}
-
-pub fn EmptyContent.call(
-    me: EmptyContent,
-    _composer: androidx.compose.runtime.Composer,
-) {
-    let _ = me
-}
-
-@java.lambda
-pub struct MorphDetailsBody {
-    pub fg_color: i64,
-}
-
-pub fn MorphDetailsBody.call(
-    me: MorphDetailsBody,
-    _scope: androidx.compose.animation.AnimatedVisibilityScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
-        base_mod,
-        0.0f32,
-        12.0f32,
-        0.0f32,
-        0.0f32,
-    )?
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    androidx.compose.material3.TextKt.text(
-        "AnimatedVisibility live in Compose's slot table! Color, Dp corner radius, Dp elevation, and Float progress all run interruptible springs directly from Blood.",
-        androidx.compose.material3.TextKt_TextOpts {
-            modifier: .Some(padded),
-            color: .Some(me.fg_color),
-            style: .Some(typo.get_body_medium()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-}
-
-// ---------------------------------------------------------------------------
-// TAB 1: 10,000 Virtualized Items via Compose LazyColumn (SubcomposeLayout)
-// ---------------------------------------------------------------------------
-
-@java.lambda
-pub struct LazyTabColumn {
-    pub handles: AppHandles,
-}
-
-pub fn LazyTabColumn.call(
-    me: LazyTabColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-
-    androidx.compose.material3.SurfaceKt.surface(
-        LazyStatusBar { selected_raw: me.handles.selected_raw }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
-            color: .Some(compose_rgb(241u64, 245u64, 249u64)),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-
-    let list_mod = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
-    let content_pad = androidx.compose.foundation.layout.PaddingKt.padding_values(16.0f32)?
-    let spacing = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.spaced_by(10.0f32)?.as_vertical()
-    androidx.compose.foundation.lazy.LazyDslKt.lazy_column(
-        LazyItemsDsl { selected_raw: me.handles.selected_raw }.into_java()?,
-        androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts {
-            modifier: .Some(list_mod),
-            content_padding: .Some(content_pad),
-            vertical_arrangement: .Some(spacing),
-            ..androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct LazyStatusBar {
-    pub selected_raw: u64,
-}
-
-pub fn LazyStatusBar.call(
-    me: LazyStatusBar,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
-        base_mod,
-        16.0f32,
-        10.0f32,
-    )?
-    let sel = androidx.compose.runtime.MutableIntState.from_raw(me.selected_raw).get_int_value()?
-    let msg = if sel >= 0i32 {
-        let num = sel + 1i32
-        "10,000 virtualized items  |  Selected: #$num"
-    } else {
-        "10,000 virtualized items  |  Tap any row to expand"
-    }
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    androidx.compose.material3.TextKt.text(
-        msg,
-        androidx.compose.material3.TextKt_TextOpts {
-            modifier: .Some(padded),
-            color: .Some(compose_rgb(51u64, 65u64, 85u64)),
-            style: .Some(typo.get_label_large()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct LazyItemsDsl {
-    pub selected_raw: u64,
-}
-
-pub fn LazyItemsDsl.call(
-    me: LazyItemsDsl,
-    scope: androidx.compose.foundation.lazy.LazyListScope,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let no_key = kotlin.jvm.functions.Function1.from_raw(0u64)
-    scope.items(
-        10000i32,
-        no_key,
-        NullContentType {}.into_java()?,
-        LazyRowRenderer { selected_raw: me.selected_raw }.into_java()?,
-    )?
-}
-
-@java.lambda
-pub struct NullContentType {}
-
-pub fn NullContentType.call(
-    me: NullContentType,
-    _idx: i32,
-) -> Option<ns.android.runtime.JavaObject> {
-    let _ = me
-    .None
-}
-
-@java.lambda
-pub struct LazyRowRenderer {
-    pub selected_raw: u64,
-}
-
-pub fn LazyRowRenderer.call(
-    me: LazyRowRenderer,
-    _scope: androidx.compose.foundation.lazy.LazyItemScope,
-    idx: i32,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let sel = androidx.compose.runtime.MutableIntState.from_raw(me.selected_raw).get_int_value()?
-    let is_selected = sel == idx
-
-    let target_bg = if is_selected {
-        compose_rgb(237u64, 233u64, 254u64)
-    } else {
-        compose_rgb(255u64, 255u64, 255u64)
-    }
-    let bg_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
-        target_bg,
-        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default(),
-        composer,
-    )?
-    let bg_color = androidx.compose.ui.graphics.Color.from_raw(bg_state.get_value()?.raw).get_value()?
-
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
-    let shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(14.0f32)?
-
-    androidx.compose.material3.SurfaceKt.surface_function0_function2(
-        SelectRowClick { selected_raw: me.selected_raw, idx }.into_java()?,
-        LazyRowCardBody { idx, is_selected }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
-            modifier: .Some(fill_w),
-            shape: .Some(shape.as_shape()),
-            color: .Some(bg_color),
-            shadow_elevation: .Some(if is_selected { 6.0f32 } else { 1.5f32 }),
-            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct SelectRowClick {
-    pub selected_raw: u64,
-    pub idx: i32,
-}
-
-pub fn SelectRowClick.call(
-    me: SelectRowClick,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let state = androidx.compose.runtime.MutableIntState.from_raw(me.selected_raw)
-    let next = if state.get_int_value()? == me.idx { -1i32 } else { me.idx }
-    state.set_int_value(next)?
-}
-
-@java.lambda
-pub struct LazyRowCardBody {
-    pub idx: i32,
-    pub is_selected: bool,
-}
-
-pub fn LazyRowCardBody.call(
-    me: LazyRowCardBody,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float(base_mod, 14.0f32)?
-    androidx.compose.foundation.layout.ColumnKt.column(
-        LazyRowCardColumn { idx: me.idx, is_selected: me.is_selected }.into_java()?,
-        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
-            modifier: .Some(padded),
-            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct LazyRowCardColumn {
-    pub idx: i32,
-    pub is_selected: bool,
-}
-
-pub fn LazyRowCardColumn.call(
-    me: LazyRowCardColumn,
-    _scope: androidx.compose.foundation.layout.ColumnScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
-    androidx.compose.foundation.layout.RowKt.row(
-        LazyRowHeader { idx: me.idx, is_selected: me.is_selected }.into_java()?,
-        androidx.compose.foundation.layout.RowKt_RowOpts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
-            vertical_alignment: .Some(center_v),
-            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
-        me.is_selected,
-        LazyRowDetail { idx: me.idx }.into_java()?,
-        androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct LazyRowHeader {
-    pub idx: i32,
-    pub is_selected: bool,
-}
-
-pub fn LazyRowHeader.call(
-    me: LazyRowHeader,
-    _scope: androidx.compose.foundation.layout.RowScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-
-    let badge_shape = androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(10.0f32)?
-    let badge_mod = androidx.compose.foundation.layout.SizeKt.size_modifier_float_float(base_mod, 44.0f32, 34.0f32)?
-    androidx.compose.material3.SurfaceKt.surface(
-        BadgeText { idx: me.idx }.into_java()?,
-        androidx.compose.material3.SurfaceKt_SurfaceOpts {
-            modifier: .Some(badge_mod),
-            shape: .Some(badge_shape.as_shape()),
-            color: .Some(row_accent_color(me.idx)),
-            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
-        },
-        composer,
-    )?
-
-    androidx.compose.foundation.layout.SpacerKt.spacer(
-        androidx.compose.foundation.layout.SizeKt.width(base_mod, 12.0f32)?,
-        composer,
-    )?
-
-    let num = me.idx + 1i32
-    let title = if me.is_selected {
-        "Blood Item #$num  (Active)"
-    } else {
-        "Blood Item #$num"
-    }
-    androidx.compose.material3.TextKt.text(
-        title,
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(compose_rgb(15u64, 23u64, 42u64)),
-            style: .Some(typo.get_title_medium()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct BadgeText {
-    pub idx: i32,
-}
-
-pub fn BadgeText.call(
-    me: BadgeText,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let center = androidx.compose.ui.Alignment.Companion()?.get_center()?
-    androidx.compose.foundation.layout.BoxKt.box__function3(
-        BadgeTextInner { idx: me.idx }.into_java()?,
-        androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts {
-            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
-            content_alignment: .Some(center),
-            ..androidx.compose.foundation.layout.BoxKt_BoxFunction3Opts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct BadgeTextInner {
-    pub idx: i32,
-}
-
-pub fn BadgeTextInner.call(
-    me: BadgeTextInner,
-    _scope: androidx.compose.foundation.layout.BoxScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    let num = me.idx + 1i32
-    androidx.compose.material3.TextKt.text(
-        "#$num",
-        androidx.compose.material3.TextKt_TextOpts {
-            color: .Some(compose_rgb(255u64, 255u64, 255u64)),
-            style: .Some(typo.get_label_small()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-}
-
-@java.lambda
-pub struct LazyRowDetail {
-    pub idx: i32,
-}
-
-pub fn LazyRowDetail.call(
-    me: LazyRowDetail,
-    _scope: androidx.compose.animation.AnimatedVisibilityScope,
-    composer: androidx.compose.runtime.Composer,
-) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
-    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
-        base_mod,
-        0.0f32,
-        8.0f32,
-        0.0f32,
-        0.0f32,
-    )?
-    let typo = androidx.compose.material3.MaterialTheme.INSTANCE()?.get_typography(composer)?
-    let num = me.idx + 1i32
-    androidx.compose.material3.TextKt.text(
-        "Subcomposed on demand in Compose LazyColumn (item $num of 10,000) with zero RecyclerView, zero ViewHolder, and spring-animated selection color.",
-        androidx.compose.material3.TextKt_TextOpts {
-            modifier: .Some(padded),
-            color: .Some(compose_rgb(76u64, 29u64, 149u64)),
-            style: .Some(typo.get_body_small()?),
-            ..androidx.compose.material3.TextKt_TextOpts.default()
-        },
-        composer,
-    )?
-}
-
-test "pure-Blood sin_f32 and cos_f32 match expected values" {
-    let s0 = sin_f32(0.0f32)
-    let s90 = sin_f32(1.5707963f32)
-    let s180 = sin_f32(PI_F32)
-    let c0 = cos_f32(0.0f32)
-    let c180 = cos_f32(PI_F32)
-    assert s0 > -0.01f32 && s0 < 0.01f32
-    assert s90 > 0.99f32 && s90 < 1.01f32
-    assert s180 > -0.01f32 && s180 < 0.01f32
-    assert c0 > 0.99f32 && c0 < 1.01f32
-    assert c180 > -1.01f32 && c180 < -0.99f32
-}
-
-test "compose_rgb packs sRGB ARGB into upper 32 bits of ULong" {
-    let c = compose_rgb(56u64, 189u64, 248u64).to_u64()
-    assert (c >> 32u64) == 0xFF38BDF8u64
-    assert (c & 0xFFFFFFFFu64) == 0u64
-}
-
-test "formatters render expected labels" {
-    assert format_harmonics(0.0f32) == "Harmonics: 1.0x"
-    assert format_harmonics(0.5f32) == "Harmonics: 3.5x"
-    assert format_harmonics(1.0f32) == "Harmonics: 6.0x"
-    assert format_spring_stats(1.0f32, 32.0f32, 12.0f32) == "Spring: 100%  |  Radius: 32dp  |  Elevation: 12dp"
 }

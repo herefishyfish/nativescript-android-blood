@@ -1,0 +1,513 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 05: SYMBOLS.BLOOD — 10,000 Virtualized Definitions (Compose LazyColumn)
+// Styled like Blood's definition-addressed compiler index with inline timing
+// bars, effect filter chips, and spring-animated expansion
+// ---------------------------------------------------------------------------
+
+pub fn symbol_tag(idx: i32) -> str {
+    let bucket = idx % 3i32
+    if bucket == 0i32 {
+        "EFFECTS"
+    } else if bucket == 1i32 {
+        "PURE"
+    } else {
+        "HOT"
+    }
+}
+
+pub fn symbol_name(idx: i32) -> str {
+    let num = idx + 1i32
+    let m = idx % 5i32
+    if m == 0i32 {
+        "ns.jni::invoke_${format_pad5(num)}"
+    } else if m == 1i32 {
+        "ns.ui::draw_${format_pad5(num)}"
+    } else if m == 2i32 {
+        "std.hot::lease_${format_pad5(num)}"
+    } else if m == 3i32 {
+        "ns.sbg::proxy_${format_pad5(num)}"
+    } else {
+        "std.sync::cas_${format_pad5(num)}"
+    }
+}
+
+pub fn symbol_cost_fraction(idx: i32) -> f32 {
+    let raw = ((idx * 37i32 + 13i32) % 85i32) + 12i32
+    raw.to_f32() / 100.0f32
+}
+
+/// Maps a filtered row position back to its real definition index in [0, 10000).
+pub fn filtered_symbol_index(filter: i32, row: i32) -> i32 {
+    if filter == 0i32 {
+        row
+    } else {
+        row * 3i32 + (filter - 1i32)
+    }
+}
+
+pub fn filtered_symbol_count(filter: i32) -> i32 {
+    if filter == 0i32 {
+        10000i32
+    } else {
+        3333i32
+    }
+}
+
+@java.lambda
+pub struct DemoSymbolsScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSymbolsScreen.call(
+    me: DemoSymbolsScreen,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoSymbolsColumn { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoSymbolsColumn {
+    pub handles: AppHandles,
+}
+
+pub fn DemoSymbolsColumn.call(
+    me: DemoSymbolsColumn,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_top_bar(
+        me.handles,
+        "<- EXAMPLES",
+        ROUTE_EXAMPLES,
+        "SYMBOLS.BLOOD",
+        "10K LIST",
+        composer,
+    )?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+
+    // Filter + selection telemetry strip
+    androidx.compose.material3.SurfaceKt.surface(
+        SymbolsControlBar { handles: me.handles }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            color: .Some(col_surface()),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+    draw_hairline_rule(col_rule(), composer)?
+
+    // Virtualized 10,000-item Compose LazyColumn (SubcomposeLayout)
+    let filter = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sym_filter_raw).get_int_value()?
+    let list_mod = col_scope.weight(fill_w, 1.0f32, true)?
+    let content_pad = androidx.compose.foundation.layout.PaddingKt.padding_values(14.0f32)?
+    let spacing = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.spaced_by(8.0f32)?.as_vertical()
+
+    androidx.compose.foundation.lazy.LazyDslKt.lazy_column(
+        SymbolsLazyDsl { handles: me.handles, filter }.into_java()?,
+        androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts {
+            modifier: .Some(list_mod),
+            content_padding: .Some(content_pad),
+            vertical_arrangement: .Some(spacing),
+            ..androidx.compose.foundation.lazy.LazyDslKt_LazyColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SymbolsControlBar {
+    pub handles: AppHandles,
+}
+
+pub fn SymbolsControlBar.call(
+    me: SymbolsControlBar,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let filter = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sym_filter_raw).get_int_value()?
+    let sel = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sym_selected_raw).get_int_value()?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        10.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SymbolsControlCol {
+            handles: me.handles,
+            filter,
+            sel,
+        }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SymbolsControlCol {
+    pub handles: AppHandles,
+    pub filter: i32,
+    pub sel: i32,
+}
+
+pub fn SymbolsControlCol.call(
+    me: SymbolsControlCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+
+    androidx.compose.foundation.layout.RowKt.row(
+        SymbolsFilterButtonsRow { handles: me.handles, filter: me.filter }.into_java()?,
+        androidx.compose.foundation.layout.RowKt_RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 8.0f32)?, composer)?
+
+    let count = filtered_symbol_count(me.filter)
+    let status = if me.sel >= 0i32 {
+        "$count definitions · selected #${format_pad5(me.sel + 1i32)}"
+    } else {
+        "$count virtualized definitions · tap any row to inspect"
+    }
+    androidx.compose.material3.TextKt.text(
+        status,
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(if me.sel >= 0i32 { col_blood_kick() } else { col_ink_3() }),
+            font_size: .Some(sp(10.5f32)?),
+            font_family: .Some(font_mono(me.handles.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SymbolsFilterButtonsRow {
+    pub handles: AppHandles,
+    pub filter: i32,
+}
+
+pub fn SymbolsFilterButtonsRow.call(
+    me: SymbolsFilterButtonsRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("ALL", me.filter == 0i32, SetSymFilterClick { handles: me.handles, filter: 0i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("EFFECTS", me.filter == 1i32, SetSymFilterClick { handles: me.handles, filter: 1i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("PURE", me.filter == 2i32, SetSymFilterClick { handles: me.handles, filter: 2i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("HOT", me.filter == 3i32, SetSymFilterClick { handles: me.handles, filter: 3i32 }.into_java()?, me.handles.fonts, composer)?
+}
+
+@java.lambda
+pub struct SetSymFilterClick {
+    pub handles: AppHandles,
+    pub filter: i32,
+}
+
+pub fn SetSymFilterClick.call(me: SetSymFilterClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    haptic_tick(me.handles.decor_raw)
+    androidx.compose.runtime.MutableIntState.from_raw(me.handles.sym_filter_raw).set_int_value(me.filter)?
+}
+
+@java.lambda
+pub struct SymbolsLazyDsl {
+    pub handles: AppHandles,
+    pub filter: i32,
+}
+
+pub fn SymbolsLazyDsl.call(
+    me: SymbolsLazyDsl,
+    scope: androidx.compose.foundation.lazy.LazyListScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let no_key = kotlin.jvm.functions.Function1.from_raw(0u64)
+    scope.items(
+        filtered_symbol_count(me.filter),
+        no_key,
+        SymNullContentType {}.into_java()?,
+        SymRowRenderer { handles: me.handles, filter: me.filter }.into_java()?,
+    )?
+}
+
+@java.lambda
+pub struct SymNullContentType {}
+
+pub fn SymNullContentType.call(me: SymNullContentType, _idx: i32) -> Option<ns.android.runtime.JavaObject> {
+    let _ = me
+    .None
+}
+
+@java.lambda
+pub struct SymRowRenderer {
+    pub handles: AppHandles,
+    pub filter: i32,
+}
+
+pub fn SymRowRenderer.call(
+    me: SymRowRenderer,
+    _scope: androidx.compose.foundation.lazy.LazyItemScope,
+    row_idx: i32,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let real_idx = filtered_symbol_index(me.filter, row_idx)
+    let sel = androidx.compose.runtime.MutableIntState.from_raw(me.handles.sym_selected_raw).get_int_value()?
+    let is_selected = sel == real_idx
+
+    let target_bg = if is_selected { col_blood_trace() } else { col_surface() }
+    let target_bdr = if is_selected { col_blood() } else { col_rule() }
+    let bg_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
+        target_bg,
+        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default(),
+        composer,
+    )?
+    let bdr_state = androidx.compose.animation.SingleValueAnimationKt.animate_color_as_state(
+        target_bdr,
+        androidx.compose.animation.SingleValueAnimationKt_AnimateColorAsStateOpts.default(),
+        composer,
+    )?
+    let bg_col = androidx.compose.ui.graphics.Color.from_raw(bg_state.get_value()?.raw).get_value()?
+    let bdr_col = androidx.compose.ui.graphics.Color.from_raw(bdr_state.get_value()?.raw).get_value()?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.material3.SurfaceKt.surface_function0_function2(
+        SymRowClick {
+            selected_raw: me.handles.sym_selected_raw,
+            decor_raw: me.handles.decor_raw,
+            idx: real_idx,
+        }.into_java()?,
+        SymRowBody {
+            idx: real_idx,
+            is_selected,
+            fonts: me.handles.fonts,
+        }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?),
+            shape: .Some(sharp_shape(3.0f32)?),
+            color: .Some(bg_col),
+            border: .Some(border_1dp(bdr_col)?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceFunction0Function2Opts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SymRowClick {
+    pub selected_raw: u64,
+    pub decor_raw: u64,
+    pub idx: i32,
+}
+
+pub fn SymRowClick.call(me: SymRowClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let st = androidx.compose.runtime.MutableIntState.from_raw(me.selected_raw)
+    let next = if st.get_int_value()? == me.idx { -1i32 } else { me.idx }
+    st.set_int_value(next)?
+    haptic_tick(me.decor_raw)
+}
+
+@java.lambda
+pub struct SymRowBody {
+    pub idx: i32,
+    pub is_selected: bool,
+    pub fonts: BloodFonts,
+}
+
+pub fn SymRowBody.call(
+    me: SymRowBody,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        12.0f32,
+        11.0f32,
+    )?
+    androidx.compose.foundation.layout.ColumnKt.column(
+        SymRowCol {
+            idx: me.idx,
+            is_selected: me.is_selected,
+            fonts: me.fonts,
+        }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(padded),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SymRowCol {
+    pub idx: i32,
+    pub is_selected: bool,
+    pub fonts: BloodFonts,
+}
+
+pub fn SymRowCol.call(
+    me: SymRowCol,
+    _scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+    let center_v = androidx.compose.ui.Alignment.Companion()?.get_center_vertically()?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+
+    androidx.compose.foundation.layout.RowKt.row(
+        SymRowHeader { idx: me.idx, is_selected: me.is_selected, fonts: me.fonts }.into_java()?,
+        androidx.compose.foundation.layout.RowKt_RowOpts {
+            modifier: .Some(fill_w),
+            horizontal_arrangement: .Some(space_between),
+            vertical_alignment: .Some(center_v),
+            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 7.0f32)?, composer)?
+
+    // Inline Blood benchmark-style micro-bar (#DC1F3A on #1F1F23) rendered via Canvas
+    // (immune to Surface propagateMinConstraints)
+    let bar_mod = androidx.compose.foundation.layout.SizeKt.height(fill_w, 4.0f32)?
+    androidx.compose.foundation.CanvasKt.canvas(
+        bar_mod,
+        SymCostBarDraw { fraction: symbol_cost_fraction(me.idx), is_selected: me.is_selected }.into_java()?,
+        composer,
+    )?
+
+    androidx.compose.animation.AnimatedVisibilityKt.animated_visibility_boolean_function3(
+        me.is_selected,
+        SymRowDetail { idx: me.idx, fonts: me.fonts }.into_java()?,
+        androidx.compose.animation.AnimatedVisibilityKt_AnimatedVisibilityBooleanFunction3Opts.default(),
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct SymRowHeader {
+    pub idx: i32,
+    pub is_selected: bool,
+    pub fonts: BloodFonts,
+}
+
+pub fn SymRowHeader.call(
+    me: SymRowHeader,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let tag = symbol_tag(me.idx)
+    let is_hot = tag == "HOT"
+    let tag_bg = if me.is_selected { col_blood() } else if is_hot { col_blood_trace() } else { col_surface_raised() }
+    let tag_fg = if me.is_selected { col_ground() } else if is_hot { col_blood_kick() } else { col_ink_2() }
+    let tag_bdr = if me.is_selected { col_transparent() } else if is_hot { col_blood_dim() } else { col_rule_strong() }
+
+    androidx.compose.material3.TextKt.text(
+        symbol_name(me.idx),
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(if me.is_selected { col_ink() } else { col_ink_rim() }),
+            font_size: .Some(sp(12.5f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    draw_blood_stamp(tag, tag_bg, tag_fg, tag_bdr, me.fonts, composer)?
+}
+
+@java.lambda
+pub struct SymCostBarDraw {
+    pub fraction: f32,
+    pub is_selected: bool,
+}
+
+pub fn SymCostBarDraw.call(
+    me: SymCostBarDraw,
+    ds: androidx.compose.ui.graphics.drawscope.DrawScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let sz = ds.get_size()?
+    let w = androidx.compose.ui.geometry.Size.get_width(sz)?
+    let h = androidx.compose.ui.geometry.Size.get_height(sz)?
+    if w <= 1.0f32 || h <= 1.0f32 {
+        return
+    }
+    let fill_style = androidx.compose.ui.graphics.drawscope.Fill.INSTANCE()?.as_draw_style()
+    let no_cf = androidx.compose.ui.graphics.ColorFilter.from_raw(0u64)
+    let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
+    let zero = androidx.compose.ui.geometry.OffsetKt.offset(0.0f32, 0.0f32)?
+    ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+        col_surface_bar(), zero, sz, 1.0f32, fill_style, no_cf, src_over,
+    )?
+    let bar_sz = androidx.compose.ui.geometry.SizeKt.size(w * clamp_f32(me.fraction, 0.08f32, 1.0f32), h)?
+    ds.draw_rect_long_long_long_float_draw_style_color_filter_int(
+        if me.is_selected { col_blood_kick() } else { col_blood() },
+        zero, bar_sz, 1.0f32, fill_style, no_cf, src_over,
+    )?
+}
+
+@java.lambda
+pub struct SymRowDetail {
+    pub idx: i32,
+    pub fonts: BloodFonts,
+}
+
+pub fn SymRowDetail.call(
+    me: SymRowDetail,
+    _scope: androidx.compose.animation.AnimatedVisibilityScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float_float_float(
+        base_mod, 0.0f32, 9.0f32, 0.0f32, 0.0f32,
+    )?
+    let num = me.idx + 1i32
+    let us = ((me.idx * 37i32 + 13i32) % 85i32) + 12i32
+    let eff = if (me.idx % 3i32) == 0i32 { "needs { Jni }" } else if (me.idx % 3i32) == 1i32 { "pure" } else { "lock-free atomic" }
+    androidx.compose.material3.TextKt.text(
+        "def #$num / 10000  |  $eff  |  ~0.${format_pad2(us)} ms  |  subcomposed on demand in LazyColumn",
+        androidx.compose.material3.TextKt_TextOpts {
+            modifier: .Some(padded),
+            color: .Some(col_ink_2()),
+            font_size: .Some(sp(10.5f32)?),
+            font_family: .Some(font_mono(me.fonts)),
+            line_height: .Some(sp(15.0f32)?),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+}
+
+test "symbol index filtering maps cleanly across all 10000 definitions" {
+    assert filtered_symbol_count(0i32) == 10000i32
+    assert filtered_symbol_count(1i32) == 3333i32
+    assert filtered_symbol_index(0i32, 42i32) == 42i32
+    assert filtered_symbol_index(1i32, 0i32) == 0i32
+    assert symbol_tag(filtered_symbol_index(1i32, 5i32)) == "EFFECTS"
+    assert symbol_tag(filtered_symbol_index(2i32, 5i32)) == "PURE"
+    assert symbol_tag(filtered_symbol_index(3i32, 5i32)) == "HOT"
+    assert symbol_name(0i32) == "ns.jni::invoke_00001"
+}

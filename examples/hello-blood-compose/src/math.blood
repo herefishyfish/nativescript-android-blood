@@ -1,0 +1,272 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// Pure-Blood ARM64 math, color packing, Bayer halftone dithering, formatting
+// ---------------------------------------------------------------------------
+
+pub const PI_F32: f32 = 3.1415927f32
+pub const TWO_PI_F32: f32 = 6.2831853f32
+pub const HALF_PI_F32: f32 = 1.5707963f32
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn max_f32(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let denom = edge1 - edge0
+    if abs_f32(denom) < 0.00001f32 {
+        return 0.0f32
+    }
+    let t = clamp_f32((x - edge0) / denom, 0.0f32, 1.0f32)
+    t * t * (3.0f32 - 2.0f32 * t)
+}
+
+/// Wraps angle in radians into [-PI, PI] and computes sin(x) via a 7th-order
+/// Taylor polynomial (zero FFI, compiles straight to ARM64 FP instructions).
+pub fn sin_f32(angle: f32) -> f32 {
+    let x = angle
+    let k = (x / TWO_PI_F32).to_i32()
+    x = x - (k.to_f32() * TWO_PI_F32)
+    if x > PI_F32 {
+        x = x - TWO_PI_F32
+    } else if x < -PI_F32 {
+        x = x + TWO_PI_F32
+    }
+    if x > HALF_PI_F32 {
+        x = PI_F32 - x
+    } else if x < -HALF_PI_F32 {
+        x = -PI_F32 - x
+    }
+    let x2 = x * x
+    x * (1.0f32 - x2 * (0.16666667f32 - x2 * (0.008333334f32 - x2 * 0.0001984127f32)))
+}
+
+pub fn cos_f32(angle: f32) -> f32 {
+    sin_f32(angle + HALF_PI_F32)
+}
+
+/// Fast positive square root via 6 Newton-Raphson iterations.
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0f32 {
+        return 0.0f32
+    }
+    let g = if x > 1.0f32 { x * 0.5f32 } else { 1.0f32 }
+    g = 0.5f32 * (g + x / g)
+    g = 0.5f32 * (g + x / g)
+    g = 0.5f32 * (g + x / g)
+    g = 0.5f32 * (g + x / g)
+    g = 0.5f32 * (g + x / g)
+    0.5f32 * (g + x / g)
+}
+
+/// Packs 8-bit sRGB channels into Compose's ULong Color representation (ARGB << 32).
+pub fn compose_rgba(r: u64, g: u64, b: u64, a: u64) -> i64 {
+    let argb = ((a & 0xFFu64) << 24u64)
+        | ((r & 0xFFu64) << 16u64)
+        | ((g & 0xFFu64) << 8u64)
+        | (b & 0xFFu64)
+    (argb << 32u64).to_i64()
+}
+
+pub fn compose_rgb(r: u64, g: u64, b: u64) -> i64 {
+    compose_rgba(r, g, b, 255u64)
+}
+
+pub fn compose_lerp_rgb(
+    r0: f32,
+    g0: f32,
+    b0: f32,
+    r1: f32,
+    g1: f32,
+    b1: f32,
+    t_in: f32,
+) -> i64 {
+    let t = clamp_f32(t_in, 0.0f32, 1.0f32)
+    let r = clamp_f32(lerp_f32(r0, r1, t), 0.0f32, 255.0f32).to_i32().to_u64()
+    let g = clamp_f32(lerp_f32(g0, g1, t), 0.0f32, 255.0f32).to_i32().to_u64()
+    let b = clamp_f32(lerp_f32(b0, b1, t), 0.0f32, 255.0f32).to_i32().to_u64()
+    compose_rgb(r, g, b)
+}
+
+/// 4x4 Bayer ordered dithering threshold in [0.0, 1.0), matching Blood's
+/// signature halftone dot aesthetic from blood-lang.org's beat.wasm.
+pub fn bayer4x4(x: i32, y: i32) -> f32 {
+    let bx = ((x % 4i32) + 4i32) % 4i32
+    let by = ((y % 4i32) + 4i32) % 4i32
+    let idx = by * 4i32 + bx
+    let v = match idx {
+        0i32 => 0i32,
+        1i32 => 8i32,
+        2i32 => 2i32,
+        3i32 => 10i32,
+        4i32 => 12i32,
+        5i32 => 4i32,
+        6i32 => 14i32,
+        7i32 => 6i32,
+        8i32 => 3i32,
+        9i32 => 11i32,
+        10i32 => 1i32,
+        11i32 => 9i32,
+        12i32 => 15i32,
+        13i32 => 7i32,
+        14i32 => 13i32,
+        _ => 5i32,
+    }
+    (v.to_f32() + 0.5f32) / 16.0f32
+}
+
+/// Evaluates whether a normalized point (nx, ny) lies inside the Blood teardrop
+/// silhouette (apex near (0, -0.92), bulb center at (0, 0.24), radius 0.64).
+/// Returns shading intensity in [0.0, 1.0] if inside, or -1.0 if outside.
+pub fn droplet_shade(nx: f32, ny: f32) -> f32 {
+    let bulb_cy = 0.24f32
+    let bulb_r = 0.62f32
+    let tip_y = -0.92f32
+    let inside = if ny >= bulb_cy - 0.14f32 {
+        let dx = nx
+        let dy = ny - bulb_cy
+        (dx * dx + dy * dy) <= (bulb_r * bulb_r)
+    } else if ny >= tip_y {
+        let u = (ny - tip_y) / ((bulb_cy - 0.14f32) - tip_y)
+        let half_w = bulb_r * (0.07f32 + 0.90f32 * u * (0.72f32 + 0.28f32 * u))
+        abs_f32(nx) <= half_w
+    } else {
+        false
+    }
+    if !inside {
+        return -1.0f32
+    }
+    // Directional 3D specular + lambert lighting from top-left (-0.30, -0.15)
+    // Kept rich across the whole silhouette so the teardrop shape reads sharply
+    let lx = nx + 0.24f32
+    let ly = ny - 0.04f32
+    let dist = sqrt_f32(lx * lx + ly * ly)
+    let base = clamp_f32(1.04f32 - dist * 0.62f32, 0.34f32, 1.0f32)
+    let hx = nx + 0.18f32
+    let hy = ny - 0.06f32
+    let hdist = sqrt_f32(hx * hx + hy * hy)
+    let spec = clamp_f32(1.0f32 - hdist * 3.1f32, 0.0f32, 1.0f32)
+    clamp_f32(base * 0.80f32 + spec * spec * 0.52f32, 0.28f32, 1.0f32)
+}
+
+pub fn format_pad2(n: i32) -> str {
+    if n < 0i32 {
+        "$n"
+    } else if n < 10i32 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+pub fn format_pad3(n: i32) -> str {
+    if n < 0i32 {
+        "$n"
+    } else if n < 10i32 {
+        "00$n"
+    } else if n < 100i32 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+pub fn format_pad5(n: i32) -> str {
+    if n < 10i32 {
+        "0000$n"
+    } else if n < 100i32 {
+        "000$n"
+    } else if n < 1000i32 {
+        "00$n"
+    } else if n < 10000i32 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+pub fn format_fixed1(val: f32) -> str {
+    let neg = val < 0.0f32
+    let av = if neg { -val } else { val }
+    let tenths = (av * 10.0f32 + 0.5f32).to_i32()
+    let whole = tenths / 10i32
+    let frac = tenths - (whole * 10i32)
+    if neg {
+        "-$whole.$frac"
+    } else {
+        "$whole.$frac"
+    }
+}
+
+pub fn format_signed_int(n: i32) -> str {
+    if n > 0i32 {
+        "+$n"
+    } else {
+        "$n"
+    }
+}
+
+pub fn format_harmonics(slider_val: f32) -> str {
+    let h = 1.0f32 + slider_val * 5.0f32
+    "${format_fixed1(h)}x"
+}
+
+test "pure-Blood trig and sqrt match expected values" {
+    let s0 = sin_f32(0.0f32)
+    let s90 = sin_f32(HALF_PI_F32)
+    let s180 = sin_f32(PI_F32)
+    let c0 = cos_f32(0.0f32)
+    let c180 = cos_f32(PI_F32)
+    assert abs_f32(s0) < 0.01f32
+    assert abs_f32(s90 - 1.0f32) < 0.01f32
+    assert abs_f32(s180) < 0.01f32
+    assert abs_f32(c0 - 1.0f32) < 0.01f32
+    assert abs_f32(c180 + 1.0f32) < 0.01f32
+    assert abs_f32(sqrt_f32(9.0f32) - 3.0f32) < 0.001f32
+    assert abs_f32(sqrt_f32(2.0f32) - 1.4142f32) < 0.002f32
+    assert sqrt_f32(0.0f32) == 0.0f32
+}
+
+test "compose_rgb packs Blood crimson into upper 32 bits of ULong" {
+    let red = compose_rgb(220u64, 31u64, 58u64).to_u64()
+    assert (red >> 32u64) == 0xFFDC1F3Au64
+    assert (red & 0xFFFFFFFFu64) == 0u64
+}
+
+test "bayer4x4 spans (0, 1) and droplet_shade separates inside and outside" {
+    assert bayer4x4(0i32, 0i32) > 0.0f32 && bayer4x4(0i32, 0i32) < 0.1f32
+    assert bayer4x4(0i32, 3i32) > 0.9f32 && bayer4x4(0i32, 3i32) < 1.0f32
+    assert droplet_shade(0.0f32, 0.2f32) > 0.4f32
+    assert droplet_shade(0.95f32, -0.8f32) < 0.0f32
+}
+
+test "formatters produce aligned telemetry strings" {
+    assert format_pad2(4i32) == "04"
+    assert format_pad3(7i32) == "007"
+    assert format_pad5(42i32) == "00042"
+    assert format_fixed1(3.5f32) == "3.5"
+    assert format_signed_int(12i32) == "+12"
+    assert format_harmonics(0.5f32) == "3.5x"
+}

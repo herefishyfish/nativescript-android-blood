@@ -1,0 +1,210 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// Authentic Blood by Anomaly Co design tokens (sourced from blood-lang.org)
+// ---------------------------------------------------------------------------
+
+// Core obsidian surfaces & hairline rules
+pub fn col_ground() -> i64 { compose_rgb(9u64, 9u64, 9u64) }                 // #090909
+pub fn col_surface() -> i64 { compose_rgb(14u64, 14u64, 14u64) }             // #0E0E0E
+pub fn col_surface_raised() -> i64 { compose_rgb(20u64, 20u64, 22u64) }      // #141416
+pub fn col_surface_bar() -> i64 { compose_rgb(31u64, 31u64, 35u64) }         // #1F1F23
+pub fn col_rule() -> i64 { compose_rgb(38u64, 38u64, 38u64) }                // #262626
+pub fn col_rule_strong() -> i64 { compose_rgb(60u64, 60u64, 68u64) }         // #3C3C44
+pub fn col_grid_faint() -> i64 { compose_rgba(255u64, 255u64, 255u64, 14u64) }
+
+// Signature Blood crimson palette
+pub fn col_blood() -> i64 { compose_rgb(220u64, 31u64, 58u64) }              // #DC1F3A
+pub fn col_blood_kick() -> i64 { compose_rgb(244u64, 71u64, 95u64) }         // #F4475F
+pub fn col_blood_glow() -> i64 { compose_rgb(255u64, 64u64, 87u64) }         // #FF4057
+pub fn col_blood_dim() -> i64 { compose_rgb(75u64, 26u64, 38u64) }           // #4B1A26
+pub fn col_blood_trace() -> i64 { compose_rgb(32u64, 11u64, 17u64) }         // #200B11
+
+// Ink typography scale
+pub fn col_ink() -> i64 { compose_rgb(242u64, 242u64, 242u64) }              // #F2F2F2
+pub fn col_ink_rim() -> i64 { compose_rgb(237u64, 236u64, 231u64) }          // #EDECE7
+pub fn col_ink_2() -> i64 { compose_rgb(162u64, 162u64, 162u64) }            // #A2A2A2
+pub fn col_ink_3() -> i64 { compose_rgb(104u64, 104u64, 104u64) }            // #686868
+pub fn col_transparent() -> i64 { compose_rgba(0u64, 0u64, 0u64, 0u64) }
+
+/// GlobalRef handles to Compose FontFamily instances loaded from assets/fonts/.
+@derive(Copy)
+pub struct BloodFonts {
+    pub anton_raw: u64,
+    pub mono_raw: u64,
+    pub mono_med_raw: u64,
+    pub mono_bold_raw: u64,
+}
+
+pub fn load_asset_font_family(
+    assets: android.content.res.AssetManager,
+    path: str,
+) -> u64 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let tf = android.graphics.Typeface.create_from_asset(assets, path)?
+    let ff = androidx.compose.ui.text.font.AndroidTypeface_androidKt.font_family(tf)?
+    ns.android.runtime.Jni.new_global_ref(ff.as_raw())?.raw
+}
+
+pub fn load_blood_fonts(
+    activity: androidx.activity.ComponentActivity,
+) -> BloodFonts needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let assets = activity.get_assets()?
+    let fallback = androidx.compose.ui.text.font.FontFamily.Companion()?.get_monospace()?
+    let fallback_raw = ns.android.runtime.Jni.new_global_ref(fallback.as_raw())?.raw
+
+    let anton = try { load_asset_font_family(assets, "fonts/anton.ttf")? } catch { _ => fallback_raw }
+    let mono = try { load_asset_font_family(assets, "fonts/ibm_plex_mono_regular.ttf")? } catch { _ => fallback_raw }
+    let med = try { load_asset_font_family(assets, "fonts/ibm_plex_mono_medium.ttf")? } catch { _ => mono }
+    let bold = try { load_asset_font_family(assets, "fonts/ibm_plex_mono_bold.ttf")? } catch { _ => mono }
+
+    BloodFonts {
+        anton_raw: anton,
+        mono_raw: mono,
+        mono_med_raw: med,
+        mono_bold_raw: bold,
+    }
+}
+
+pub fn font_anton(fonts: BloodFonts) -> androidx.compose.ui.text.font.FontFamily {
+    androidx.compose.ui.text.font.FontFamily.from_raw(fonts.anton_raw)
+}
+
+pub fn font_mono(fonts: BloodFonts) -> androidx.compose.ui.text.font.FontFamily {
+    androidx.compose.ui.text.font.FontFamily.from_raw(fonts.mono_raw)
+}
+
+pub fn font_mono_med(fonts: BloodFonts) -> androidx.compose.ui.text.font.FontFamily {
+    androidx.compose.ui.text.font.FontFamily.from_raw(fonts.mono_med_raw)
+}
+
+pub fn font_mono_bold(fonts: BloodFonts) -> androidx.compose.ui.text.font.FontFamily {
+    androidx.compose.ui.text.font.FontFamily.from_raw(fonts.mono_bold_raw)
+}
+
+pub fn sp(v: f32) -> i64 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.ui.unit.TextUnitKt.get_sp_float(v)?
+}
+
+pub fn sharp_shape(radius_dp: f32) -> androidx.compose.ui.graphics.Shape needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.foundation.shape.RoundedCornerShapeKt.rounded_corner_shape_float_2(radius_dp)?.as_shape()
+}
+
+pub fn border_1dp(color: i64) -> androidx.compose.foundation.BorderStroke needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.foundation.BorderStrokeKt.border_stroke(1.0f32, color)?
+}
+
+pub fn border_w(width_dp: f32, color: i64) -> androidx.compose.foundation.BorderStroke needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.foundation.BorderStrokeKt.border_stroke(width_dp, color)?
+}
+
+pub fn blood_dark_color_scheme() -> androidx.compose.material3.ColorScheme needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ground = col_ground()
+    let surface = col_surface()
+    let raised = col_surface_raised()
+    let bar = col_surface_bar()
+    let rule = col_rule()
+    let rule_strong = col_rule_strong()
+    let red = col_blood()
+    let kick = col_blood_kick()
+    let glow = col_blood_glow()
+    let dim = col_blood_dim()
+    let ink = col_ink()
+    let ink2 = col_ink_2()
+
+    androidx.compose.material3.ColorSchemeKt.dark_color_scheme(
+        red,          // primary
+        ground,       // onPrimary
+        dim,          // primaryContainer
+        ink,          // onPrimaryContainer
+        red,          // inversePrimary
+        kick,         // secondary
+        ground,       // onSecondary
+        raised,       // secondaryContainer
+        ink,          // onSecondaryContainer
+        glow,         // tertiary
+        ground,       // onTertiary
+        dim,          // tertiaryContainer
+        ink,          // onTertiaryContainer
+        ground,       // background
+        ink,          // onBackground
+        surface,      // surface
+        ink,          // onSurface
+        raised,       // surfaceVariant
+        ink2,         // onSurfaceVariant
+        red,          // surfaceTint
+        ink,          // inverseSurface
+        ground,       // inverseOnSurface
+        glow,         // error
+        ground,       // onError
+        dim,          // errorContainer
+        ink,          // onErrorContainer
+        rule_strong,  // outline
+        rule,         // outlineVariant
+        ground,       // scrim
+        surface,      // surfaceBright
+        ground,       // surfaceContainer
+        raised,       // surfaceContainerHigh
+        bar,          // surfaceContainerHighest
+        surface,      // surfaceContainerLow
+        ground,       // surfaceContainerLowest
+        ground,       // surfaceDim
+    )?
+}
+
+pub fn blood_slider_colors(
+    composer: androidx.compose.runtime.Composer,
+) -> androidx.compose.material3.SliderColors needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.material3.SliderDefaults.INSTANCE()?.colors_long_long_long_long_long_long_long_long_long_long(
+        androidx.compose.material3.SliderDefaults_ColorsLongLongLongLongLongLongLongLongLongLongOpts {
+            thumb_color: .Some(col_blood_kick()),
+            active_track_color: .Some(col_blood()),
+            active_tick_color: .Some(col_ink()),
+            inactive_track_color: .Some(col_surface_bar()),
+            inactive_tick_color: .Some(col_rule_strong()),
+            ..androidx.compose.material3.SliderDefaults_ColorsLongLongLongLongLongLongLongLongLongLongOpts.default()
+        },
+        composer,
+    )?
+}
+
+pub fn blood_switch_colors(
+    composer: androidx.compose.runtime.Composer,
+) -> androidx.compose.material3.SwitchColors needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.material3.SwitchDefaults.INSTANCE()?.colors_long_long_long_long_long_long_long_long_long_long_long_long_long_long_long_long(
+        androidx.compose.material3.SwitchDefaults_ColorsLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongOpts {
+            checked_thumb_color: .Some(col_ink()),
+            checked_track_color: .Some(col_blood()),
+            checked_border_color: .Some(col_blood_kick()),
+            unchecked_thumb_color: .Some(col_ink_2()),
+            unchecked_track_color: .Some(col_surface_raised()),
+            unchecked_border_color: .Some(col_rule_strong()),
+            ..androidx.compose.material3.SwitchDefaults_ColorsLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongOpts.default()
+        },
+        composer,
+    )?
+}
+
+/// Fires a subtle crisp haptic click through the Activity decor view.
+pub fn haptic_tick(decor_raw: u64) needs { ns.android.runtime.Jni } {
+    if decor_raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let v = android.view_.View.from_raw(decor_raw)
+        let _ = v.perform_haptic_feedback(4i32)? // HapticFeedbackConstants.CLOCK_TICK
+    } catch {
+        _ => (),
+    }
+}
+
+pub fn haptic_tap(decor_raw: u64) needs { ns.android.runtime.Jni } {
+    if decor_raw == 0u64 {
+        return
+    }
+    let _ = try {
+        let v = android.view_.View.from_raw(decor_raw)
+        let _ = v.perform_haptic_feedback(1i32)? // HapticFeedbackConstants.VIRTUAL_KEY
+    } catch {
+        _ => (),
+    }
+}

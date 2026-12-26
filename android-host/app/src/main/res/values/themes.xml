@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Blood" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/blood_ground</item>
+        <item name="android:colorBackground">@color/blood_ground</item>
+        <item name="android:statusBarColor">@color/blood_ground</item>
+        <item name="android:navigationBarColor">@color/blood_ground</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="blood_ground">#090909</color>
+    <color name="blood_tile">#0E0E0E</color>
+    <color name="blood_red">#DC1F3A</color>
+</resources>

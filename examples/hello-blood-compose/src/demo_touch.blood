@@ -1,0 +1,599 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 02: FIELD.BLOOD — 5-Finger Raw Multitouch Vector Field
+// Tracks up to 5 simultaneous MotionEvent pointers in pure ARM64 Blood
+// ---------------------------------------------------------------------------
+
+@java.lambda
+pub struct DemoTouchScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoTouchScreen.call(
+    me: DemoTouchScreen,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoTouchColumn { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoTouchColumn {
+    pub handles: AppHandles,
+}
+
+pub fn DemoTouchColumn.call(
+    me: DemoTouchColumn,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_top_bar(
+        me.handles,
+        "<- EXAMPLES",
+        ROUTE_EXAMPLES,
+        "FIELD.BLOOD",
+        "MULTITOUCH",
+        composer,
+    )?
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let body_mod = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        col_scope.weight(androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?, 1.0f32, true)?,
+        16.0f32,
+        14.0f32,
+    )?
+
+    androidx.compose.foundation.layout.ColumnKt.column(
+        DemoTouchBody { handles: me.handles }.into_java()?,
+        androidx.compose.foundation.layout.ColumnKt_ColumnOpts {
+            modifier: .Some(body_mod),
+            ..androidx.compose.foundation.layout.ColumnKt_ColumnOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct DemoTouchBody {
+    pub handles: AppHandles,
+}
+
+pub fn DemoTouchBody.call(
+    me: DemoTouchBody,
+    col_scope: androidx.compose.foundation.layout.ColumnScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill_w = androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?
+
+    // Live HUD strip
+    androidx.compose.material3.SurfaceKt.surface(
+        FieldHudBar { handles: me.handles }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // Interactive Vector Field Canvas
+    let canvas_mod = col_scope.weight(fill_w, 1.0f32, true)?
+    androidx.compose.material3.SurfaceKt.surface(
+        FieldCanvasHost { handles: me.handles }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(canvas_mod),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 12.0f32)?, composer)?
+
+    // Mode dock: ATTRACT / REPEL / VORTEX / RIPPLE + FREEZE
+    androidx.compose.material3.SurfaceKt.surface(
+        FieldModeDock { handles: me.handles }.into_java()?,
+        androidx.compose.material3.SurfaceKt_SurfaceOpts {
+            modifier: .Some(fill_w),
+            shape: .Some(sharp_shape(4.0f32)?),
+            color: .Some(col_surface()),
+            border: .Some(border_1dp(col_rule())?),
+            ..androidx.compose.material3.SurfaceKt_SurfaceOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct FieldHudBar {
+    pub handles: AppHandles,
+}
+
+pub fn FieldHudBar.call(
+    me: FieldHudBar,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let packed = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_hud_raw).get_int_value()?
+    let active_pts = packed & 0xFFi32
+    let peak_pts = (packed >> 8i32) & 0xFFi32
+    let mode = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_mode_raw).get_int_value()?
+
+    let mode_name = if mode == 0i32 {
+        "ATTRACT"
+    } else if mode == 1i32 {
+        "REPEL"
+    } else if mode == 2i32 {
+        "VORTEX"
+    } else {
+        "RIPPLE"
+    }
+
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        14.0f32,
+        10.0f32,
+    )?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+
+    androidx.compose.foundation.layout.RowKt.row(
+        FieldHudRow {
+            active_pts,
+            peak_pts,
+            mode_name,
+            fonts: me.handles.fonts,
+        }.into_java()?,
+        androidx.compose.foundation.layout.RowKt_RowOpts {
+            modifier: .Some(padded),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct FieldHudRow {
+    pub active_pts: i32,
+    pub peak_pts: i32,
+    pub mode_name: str,
+    pub fonts: BloodFonts,
+}
+
+pub fn FieldHudRow.call(
+    me: FieldHudRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    androidx.compose.material3.TextKt.text(
+        "PTRS ${me.active_pts}/5",
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(if me.active_pts > 0i32 { col_blood_kick() } else { col_ink() }),
+            font_size: .Some(sp(12.0f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.material3.TextKt.text(
+        "PEAK ${me.peak_pts}",
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_ink_2()),
+            font_size: .Some(sp(12.0f32)?),
+            font_family: .Some(font_mono(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+    androidx.compose.material3.TextKt.text(
+        "FIELD ${me.mode_name}",
+        androidx.compose.material3.TextKt_TextOpts {
+            color: .Some(col_blood()),
+            font_size: .Some(sp(12.0f32)?),
+            font_family: .Some(font_mono_bold(me.fonts)),
+            max_lines: .Some(1i32),
+            ..androidx.compose.material3.TextKt_TextOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct FieldCanvasHost {
+    pub handles: AppHandles,
+}
+
+pub fn FieldCanvasHost.call(
+    me: FieldCanvasHost,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let fill = androidx.compose.foundation.layout.SizeKt.fill_max_size(base_mod, 1.0f32)?
+
+    let inf = androidx.compose.animation.core.InfiniteTransitionKt.remember_infinite_transition(
+        androidx.compose.animation.core.InfiniteTransitionKt_RememberInfiniteTransitionOpts.default(),
+        composer,
+    )?
+    let linear = androidx.compose.animation.core.EasingKt.get_linear_easing()?
+    let tw = androidx.compose.animation.core.AnimationSpecKt.tween(10000i32, 0i32, linear)?
+    let restart = androidx.compose.animation.core.RepeatMode.Restart()?
+    let spec = androidx.compose.animation.core.AnimationSpecKt.infinite_repeatable(
+        tw.as_duration_based_animation_spec(),
+        restart,
+        0i64,
+    )?
+    let clock_state = androidx.compose.animation.core.InfiniteTransitionKt.animate_float(
+        inf,
+        0.0f32,
+        10.0f32,
+        spec,
+        androidx.compose.animation.core.InfiniteTransitionKt_AnimateFloatOpts.default(),
+        composer,
+    )?
+    let clock_global = ns.android.runtime.Jni.new_global_ref(clock_state.as_raw())?
+
+    let no_req = androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent.from_raw(0u64)
+    let touch_mod = androidx.compose.ui.input.pointer.PointerInteropFilter_androidKt.pointer_interop_filter(
+        fill,
+        no_req,
+        FieldTouchHandler { handles: me.handles }.into_java()?,
+    )?
+
+    androidx.compose.foundation.CanvasKt.canvas(
+        touch_mod,
+        FieldCanvasDraw {
+            clock_raw: clock_global.raw,
+            handles: me.handles,
+        }.into_java()?,
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct FieldTouchHandler {
+    pub handles: AppHandles,
+}
+
+pub fn FieldTouchHandler.call(
+    me: FieldTouchHandler,
+    ev: android.view_.MotionEvent,
+) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let action = ev.get_action_masked()?
+    let up_idx = ev.get_action_index()?
+    let raw_count = ev.get_pointer_count()?
+    let frozen = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_frozen_raw).get_int_value()? != 0i32
+    if frozen && (action == 1i32 || action == 3i32) {
+        return true
+    }
+
+    // Read pointer coords before acquiring mutex
+    let xs: Vec<f32> = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    let ys: Vec<f32> = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    let ps: Vec<f32> = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    let act: Vec<i32> = [0i32, 0i32, 0i32, 0i32, 0i32]
+
+    let kept = 0i32
+    if action != 1i32 && action != 3i32 {
+        let i = 0i32
+        while i < raw_count && kept < 5i32 {
+            let skip = (action == 6i32) && (i == up_idx)
+            if !skip {
+                xs[kept.to_u64()] = ev.get_x_int(i)?
+                ys[kept.to_u64()] = ev.get_y_int(i)?
+                ps[kept.to_u64()] = ev.get_pressure_int(i)?
+                act[kept.to_u64()] = 1i32
+                kept = kept + 1i32
+            }
+            i = i + 1i32
+        }
+    }
+
+    let slot = match move borrow_sim(me.handles.sim_handle) {
+        .Some(s) => s,
+        .None => return true,
+    }
+    defer std.sync.Shared.release_mutex(move slot)
+
+    let packed = std.sync.Shared.with_mutex(slot) { st =>
+        let w = if st.field_last_w > 1.0f32 { st.field_last_w } else { 900.0f32 }
+        let h = if st.field_last_h > 1.0f32 { st.field_last_h } else { 900.0f32 }
+        let k = 0u64
+        while k < 5u64 {
+            st.pt_active[k] = act[k]
+            st.pt_x[k] = clamp_f32(xs[k] / w, 0.0f32, 1.0f32)
+            st.pt_y[k] = clamp_f32(ys[k] / h, 0.0f32, 1.0f32)
+            st.pt_p[k] = ps[k]
+            k = k + 1u64
+        }
+        st.field_count = kept
+        if kept > st.field_peak {
+            st.field_peak = kept
+        }
+        if action == 0i32 || action == 5i32 {
+            st.field_wave_x = st.pt_x[0u64]
+            st.field_wave_y = st.pt_y[0u64]
+            st.field_wave_age = 0.0f32
+        }
+        (st.field_peak << 8i32) | (kept & 0xFFi32)
+    }
+
+    if action == 0i32 || action == 5i32 {
+        haptic_tick(me.handles.decor_raw)
+    }
+    androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_hud_raw).set_int_value(packed)?
+    true
+}
+
+@java.lambda
+pub struct FieldCanvasDraw {
+    pub clock_raw: u64,
+    pub handles: AppHandles,
+}
+
+pub fn FieldCanvasDraw.call(
+    me: FieldCanvasDraw,
+    ds: androidx.compose.ui.graphics.drawscope.DrawScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let sz = ds.get_size()?
+    let w = androidx.compose.ui.geometry.Size.get_width(sz)?
+    let h = androidx.compose.ui.geometry.Size.get_height(sz)?
+    if w <= 2.0f32 || h <= 2.0f32 {
+        return
+    }
+
+    let _hud_sub = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_hud_raw).get_int_value()?
+    let clock_obj = androidx.compose.runtime.State.from_raw(me.clock_raw).get_value()?
+    let clock_sec = java.lang.Number.from_raw(clock_obj.raw).float_value()?
+    let mode = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_mode_raw).get_int_value()?
+
+    let slot = match move borrow_sim(me.handles.sim_handle) {
+        .Some(s) => s,
+        .None => return,
+    }
+    defer std.sync.Shared.release_mutex(move slot)
+
+    let (act, pxs, pys, count) = std.sync.Shared.with_mutex(slot) { st =>
+        st.field_last_w = w
+        st.field_last_h = h
+        if st.field_wave_age < 2.0f32 {
+            st.field_wave_age = st.field_wave_age + 0.02f32
+        }
+        let a: Vec<i32> = [st.pt_active[0u64], st.pt_active[1u64], st.pt_active[2u64], st.pt_active[3u64], st.pt_active[4u64]]
+        let bx: Vec<f32> = [st.pt_x[0u64] * w, st.pt_x[1u64] * w, st.pt_x[2u64] * w, st.pt_x[3u64] * w, st.pt_x[4u64] * w]
+        let by: Vec<f32> = [st.pt_y[0u64] * h, st.pt_y[1u64] * h, st.pt_y[2u64] * h, st.pt_y[3u64] * h, st.pt_y[4u64] * h]
+        (move a, move bx, move by, st.field_count)
+    }
+
+    // When idle (0 touches), animate a graceful phantom attractor orbiting smoothly so the field feels alive!
+    let eff_count = if count > 0i32 { count } else { 1i32 }
+    if count == 0i32 {
+        let ang = clock_sec * 1.15f32
+        act[0u64] = 1i32
+        pxs[0u64] = w * (0.5f32 + 0.28f32 * cos_f32(ang))
+        pys[0u64] = h * (0.5f32 + 0.24f32 * sin_f32(ang * 1.5f32))
+    }
+
+    let fill_style = androidx.compose.ui.graphics.drawscope.Fill.INSTANCE()?.as_draw_style()
+    let no_pe = androidx.compose.ui.graphics.PathEffect.from_raw(0u64)
+    let no_cf = androidx.compose.ui.graphics.ColorFilter.from_raw(0u64)
+    let src_over = androidx.compose.ui.graphics.BlendMode.Companion()?.get_src_over()?
+    let round_cap = androidx.compose.ui.graphics.StrokeCap.Companion()?.get_round()?
+
+    draw_corner_reticles(ds, w, h, 14.0f32, 16.0f32, if count > 0i32 { col_blood() } else { col_rule_strong() }, 2.5f32)?
+
+    // 10 x 14 grid of magnetic needles computed purely on ARM64
+    let cols = 10i32
+    let rows = 14i32
+    let step_x = w / (cols + 1i32).to_f32()
+    let step_y = h / (rows + 1i32).to_f32()
+    let needle_base = min_f32(step_x, step_y) * 0.42f32
+
+    let r = 1i32
+    while r <= rows {
+        let ny = r.to_f32() * step_y
+        let c = 1i32
+        while c <= cols {
+            let nx = c.to_f32() * step_x
+            let fx = 0.0f32
+            let fy = 0.0f32
+            let heat = 0.0f32
+
+            let p = 0u64
+            while p < eff_count.to_u64() {
+                if act[p] != 0i32 {
+                    let dx = pxs[p] - nx
+                    let dy = pys[p] - ny
+                    let d2 = dx * dx + dy * dy + 1400.0f32
+                    let d = sqrt_f32(d2)
+                    let strength = 58000.0f32 / d2
+                    heat = heat + clamp_f32(strength * 0.72f32, 0.0f32, 1.0f32)
+                    let ux = dx / d
+                    let uy = dy / d
+                    if mode == 0i32 {
+                        // ATTRACT
+                        fx = fx + ux * strength
+                        fy = fy + uy * strength
+                    } else if mode == 1i32 {
+                        // REPEL
+                        fx = fx - ux * strength
+                        fy = fy - uy * strength
+                    } else if mode == 2i32 {
+                        // VORTEX (tangential swirl)
+                        fx = fx - uy * strength + ux * strength * 0.18f32
+                        fy = fy + ux * strength + uy * strength * 0.18f32
+                    } else {
+                        // RIPPLE (standing radial wave)
+                        let wave = sin_f32(d * 0.035f32 - clock_sec * 5.0f32)
+                        fx = fx + ux * wave * strength * 1.4f32
+                        fy = fy + uy * wave * strength * 1.4f32
+                    }
+                }
+                p = p + 1u64
+            }
+
+            let mag = sqrt_f32(fx * fx + fy * fy)
+            let dir_x = if mag > 0.001f32 { fx / mag } else { 1.0f32 }
+            let dir_y = if mag > 0.001f32 { fy / mag } else { 0.0f32 }
+            let h_clamped = clamp_f32(heat, 0.0f32, 1.0f32)
+            let len = needle_base * (0.68f32 + 0.56f32 * h_clamped)
+
+            let x0 = nx - dir_x * len * 0.45f32
+            let y0 = ny - dir_y * len * 0.45f32
+            let x1 = nx + dir_x * len * 0.65f32
+            let y1 = ny + dir_y * len * 0.65f32
+
+            let col = compose_lerp_rgb(96.0f32, 96.0f32, 108.0f32, 244.0f32, 56.0f32, 82.0f32, h_clamped)
+            let sw = 2.4f32 + h_clamped * 2.8f32
+            ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+                col,
+                androidx.compose.ui.geometry.OffsetKt.offset(x0, y0)?,
+                androidx.compose.ui.geometry.OffsetKt.offset(x1, y1)?,
+                sw, round_cap, no_pe, 0.65f32 + h_clamped * 0.35f32, no_cf, src_over,
+            )?
+
+            if h_clamped > 0.45f32 {
+                ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+                    col_ink_rim(),
+                    2.6f32 * h_clamped,
+                    androidx.compose.ui.geometry.OffsetKt.offset(x1, y1)?,
+                    h_clamped,
+                    fill_style,
+                    no_cf,
+                    src_over,
+                )?
+            }
+            c = c + 1i32
+        }
+        r = r + 1i32
+    }
+
+    // Draw triangulation threads between simultaneous fingers!
+    if count >= 2i32 {
+        let a = 0u64
+        while a < count.to_u64() {
+            let b = a + 1u64
+            while b < count.to_u64() {
+                ds.draw_line_long_long_long_float_int_path_effect_float_color_filter_int(
+                    col_blood(),
+                    androidx.compose.ui.geometry.OffsetKt.offset(pxs[a], pys[a])?,
+                    androidx.compose.ui.geometry.OffsetKt.offset(pxs[b], pys[b])?,
+                    2.2f32, round_cap, no_pe, 0.72f32, no_cf, src_over,
+                )?
+                b = b + 1u64
+            }
+            a = a + 1u64
+        }
+    }
+
+    // Draw crisp touch reticles around active fingers (or faint phantom dot when idle)
+    let p = 0u64
+    while p < eff_count.to_u64() {
+        let rx = pxs[p]
+        let ry = pys[p]
+        let r_col = if count > 0i32 { col_blood_glow() } else { col_blood_dim() }
+        draw_ring_segments(ds, rx, ry, if count > 0i32 { 34.0f32 } else { 18.0f32 }, 28i32, r_col, 2.4f32, 0.92f32)?
+        ds.draw_circle_long_float_long_float_draw_style_color_filter_int(
+            if count > 0i32 { col_ink() } else { col_blood() },
+            if count > 0i32 { 5.5f32 } else { 4.0f32 },
+            androidx.compose.ui.geometry.OffsetKt.offset(rx, ry)?,
+            0.95f32,
+            fill_style,
+            no_cf,
+            src_over,
+        )?
+        p = p + 1u64
+    }
+}
+
+@java.lambda
+pub struct FieldModeDock {
+    pub handles: AppHandles,
+}
+
+pub fn FieldModeDock.call(
+    me: FieldModeDock,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let mode = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_mode_raw).get_int_value()?
+    let frozen = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_frozen_raw).get_int_value()? != 0i32
+    let base_mod = androidx.compose.ui.Modifier.Companion()?.as_modifier()
+    let padded = androidx.compose.foundation.layout.PaddingKt.padding_modifier_float_float(
+        androidx.compose.foundation.layout.SizeKt.fill_max_width(base_mod, 1.0f32)?,
+        10.0f32,
+        10.0f32,
+    )?
+    let space_between = androidx.compose.foundation.layout.Arrangement.INSTANCE()?.get_space_between()?.as_horizontal()
+
+    androidx.compose.foundation.layout.RowKt.row(
+        FieldModeRow {
+            handles: me.handles,
+            mode,
+            frozen,
+        }.into_java()?,
+        androidx.compose.foundation.layout.RowKt_RowOpts {
+            modifier: .Some(padded),
+            horizontal_arrangement: .Some(space_between),
+            ..androidx.compose.foundation.layout.RowKt_RowOpts.default()
+        },
+        composer,
+    )?
+}
+
+@java.lambda
+pub struct FieldModeRow {
+    pub handles: AppHandles,
+    pub mode: i32,
+    pub frozen: bool,
+}
+
+pub fn FieldModeRow.call(
+    me: FieldModeRow,
+    _scope: androidx.compose.foundation.layout.RowScope,
+    composer: androidx.compose.runtime.Composer,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    draw_blood_key("ATTR", me.mode == 0i32, SetFieldModeClick { handles: me.handles, mode: 0i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("RPEL", me.mode == 1i32, SetFieldModeClick { handles: me.handles, mode: 1i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("VRTX", me.mode == 2i32, SetFieldModeClick { handles: me.handles, mode: 2i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key("WAVE", me.mode == 3i32, SetFieldModeClick { handles: me.handles, mode: 3i32 }.into_java()?, me.handles.fonts, composer)?
+    draw_blood_key(if me.frozen { "HOLD*" } else { "HOLD" }, me.frozen, ToggleFieldFreezeClick { handles: me.handles }.into_java()?, me.handles.fonts, composer)?
+}
+
+@java.lambda
+pub struct SetFieldModeClick {
+    pub handles: AppHandles,
+    pub mode: i32,
+}
+
+pub fn SetFieldModeClick.call(me: SetFieldModeClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    haptic_tick(me.handles.decor_raw)
+    androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_mode_raw).set_int_value(me.mode)?
+}
+
+@java.lambda
+pub struct ToggleFieldFreezeClick {
+    pub handles: AppHandles,
+}
+
+pub fn ToggleFieldFreezeClick.call(me: ToggleFieldFreezeClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let st = androidx.compose.runtime.MutableIntState.from_raw(me.handles.field_frozen_raw)
+    let next = if st.get_int_value()? == 0i32 { 1i32 } else { 0i32 }
+    st.set_int_value(next)?
+    haptic_tap(me.handles.decor_raw)
+}
