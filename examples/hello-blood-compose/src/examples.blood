@@ -41,7 +41,7 @@ pub fn ExamplesScreenColumn.call(
         "<- HOME",
         ROUTE_HOME,
         "EXAMPLES",
-        "09 DEMOS",
+        "10 DEMOS",
         composer,
     )?
 
@@ -221,6 +221,18 @@ pub fn ExamplesListContent.call(
         "SERVICES",
         8i32,
         ROUTE_SYSTEM,
+        composer,
+    )?
+    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 10.0f32)?, composer)?
+
+    draw_example_card(
+        me.handles,
+        "10",
+        "SHADER.BLOOD",
+        "Live AGSL RuntimeShader GPU metaballs, warp & Bayer halftone",
+        "AGSL GPU",
+        9i32,
+        ROUTE_SHADER,
         composer,
     )?
     androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.foundation.layout.SizeKt.height(base_mod, 16.0f32)?, composer)?
@@ -667,7 +679,7 @@ pub fn ExampleMiniGlyphDraw.call(
             androidx.compose.ui.geometry.OffsetKt.offset(cx + w * 0.11f32, cy - h * 0.09f32)?,
             1.0f32, fill_style, no_cf, src_over,
         )?
-    } else {
+    } else if me.glyph_kind == 8i32 {
         // System services modal + vault icon
         ds.draw_rect(
             col_rule_strong(),
@@ -686,6 +698,20 @@ pub fn ExampleMiniGlyphDraw.call(
             androidx.compose.ui.geometry.OffsetKt.offset(w * 0.44f32, h * 0.60f32)?,
             androidx.compose.ui.geometry.SizeKt.size(w * 0.32f32, h * 0.14f32)?,
             1.0f32, fill_style, no_cf, src_over,
+        )?
+    } else {
+        // AGSL GPU RuntimeShader metaball + halftone icon
+        let cx = w * 0.5f32
+        let cy = h * 0.5f32
+        draw_ring_segments(ds, cx, cy, w * 0.36f32, 24i32, col_blood_dim(), 2.0f32, 1.0f32)?
+        ds.draw_circle(
+            col_blood(), w * 0.17f32, androidx.compose.ui.geometry.OffsetKt.offset(w * 0.38f32, h * 0.52f32)?, 1.0f32, fill_style, no_cf, src_over,
+        )?
+        ds.draw_circle(
+            col_blood_kick(), w * 0.13f32, androidx.compose.ui.geometry.OffsetKt.offset(w * 0.63f32, h * 0.42f32)?, 1.0f32, fill_style, no_cf, src_over,
+        )?
+        ds.draw_circle(
+            col_ink(), w * 0.055f32, androidx.compose.ui.geometry.OffsetKt.offset(w * 0.35f32, h * 0.46f32)?, 1.0f32, fill_style, no_cf, src_over,
         )?
     }
 }

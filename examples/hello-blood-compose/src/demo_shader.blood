@@ -1,0 +1,549 @@
+namespace hello_compose
+
+// ---------------------------------------------------------------------------
+// DEMO 10: SHADER.BLOOD — Live AGSL GPU Fragment Shader (API 33+ RuntimeShader)
+// Direct NativeScript Android JNI (custom android.view.View + RuntimeShader +
+// Paint.setShader + MotionEvent) gated by Blood's compile-time `android.api.Check33`
+// effect, hosted inside Wave 5 Compose (`needs { compose.Ui }`, inline layouts).
+// ---------------------------------------------------------------------------
+
+priv const BLOOD_AGSL_SOURCE: str = """
+uniform float2 uRes;
+uniform float uTime;
+uniform float2 uTouch;
+uniform float uEnergy;
+uniform float uPulse;
+uniform int uMode;
+uniform int uDither;
+
+float hash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float noise2(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1.0, 0.0));
+    float c = hash21(i + float2(0.0, 1.0));
+    float d = hash21(i + float2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(float2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += a * noise2(p);
+        p = float2(p.x * 1.62 - p.y * 1.18, p.x * 1.18 + p.y * 1.62) + float2(1.7, 9.2);
+        a *= 0.5;
+    }
+    return v;
+}
+
+float bayer4(float2 pos) {
+    float2 p = floor(mod(pos, 4.0));
+    float x = p.x;
+    float y = p.y;
+    float r0 = (x < 0.5) ? 0.0 : ((x < 1.5) ? 8.0 : ((x < 2.5) ? 2.0 : 10.0));
+    float r1 = (x < 0.5) ? 12.0 : ((x < 1.5) ? 4.0 : ((x < 2.5) ? 14.0 : 6.0));
+    float r2 = (x < 0.5) ? 3.0 : ((x < 1.5) ? 11.0 : ((x < 2.5) ? 1.0 : 9.0));
+    float r3 = (x < 0.5) ? 15.0 : ((x < 1.5) ? 7.0 : ((x < 2.5) ? 13.0 : 5.0));
+    float val = (y < 0.5) ? r0 : ((y < 1.5) ? r1 : ((y < 2.5) ? r2 : r3));
+    return (val + 0.5) / 16.0;
+}
+
+float sdBloodDrop(float2 p, float s) {
+    p /= s;
+    p.y += 0.12;
+    float r = 0.52;
+    float tipY = -0.82;
+    float2 q = float2(abs(p.x), p.y);
+    float dCircle = length(p - float2(0.0, 0.22)) - r;
+    float2 a = float2(0.0, tipY);
+    float2 b = float2(r * 0.94, 0.14);
+    float2 pa = q - a;
+    float2 ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    float dEdge = length(pa - ba * h);
+    float side = (q.x * ba.y - (q.y - tipY) * ba.x);
+    float dTri = (side < 0.0 && q.y > tipY && q.y < 0.22) ? -dEdge : dEdge;
+    return min(dCircle, dTri) * s;
+}
+
+half4 main(float2 fragCoord) {
+    float2 res = max(uRes, float2(1.0, 1.0));
+    float minDim = min(res.x, res.y);
+    float2 uv = (fragCoord - 0.5 * res) / minDim;
+    float2 tp = (uTouch * res - 0.5 * res) / minDim;
+    float t = uTime;
+
+    float3 colBg = float3(0.035, 0.035, 0.039);
+    float3 colDark = float3(0.38, 0.04, 0.11);
+    float3 colBlood = float3(0.863, 0.122, 0.227);
+    float3 colHot = float3(1.0, 0.34, 0.44);
+    float3 colInk = float3(0.95, 0.95, 0.95);
+    float3 col = colBg;
+
+    if (uMode == 0) {
+        // 00: LIQUID BLOOD METABALLS
+        float field = 0.0;
+        float2 grad = float2(0.0);
+        for (int i = 0; i < 5; i++) {
+            float fi = float(i);
+            float ang = t * (0.65 + fi * 0.17) + fi * 1.2566;
+            float rad = 0.20 + 0.08 * sin(t * 0.9 + fi * 2.1);
+            float2 c = float2(cos(ang) * rad, sin(ang * 1.15) * rad * 0.85);
+            c = mix(c, tp, uEnergy * 0.28);
+            float2 d = uv - c;
+            float r2 = dot(d, d) + 0.008;
+            float w = 0.0155 / r2;
+            field += w;
+            grad += d * (w / r2);
+        }
+        float2 dt = uv - tp;
+        float tr2 = dot(dt, dt) + 0.007;
+        float tw = (0.018 + 0.014 * uEnergy) / tr2;
+        field += tw;
+        grad += dt * (tw / tr2);
+
+        float2 grid = abs(fract(uv * 10.0) - 0.5);
+        float gLine = smoothstep(0.47, 0.50, max(grid.x, grid.y));
+        col += float3(0.055, 0.055, 0.065) * gLine;
+
+        float halo = smoothstep(0.42, 1.05, field) * 0.38;
+        col += colDark * halo;
+
+        float mask = smoothstep(0.95, 1.06, field);
+        float3 n = normalize(float3(grad * 0.04, 1.0));
+        float3 lightDir = normalize(float3(-0.45, -0.55, 0.72));
+        float diff = clamp(dot(n, lightDir), 0.0, 1.0);
+        float spec = pow(clamp(dot(reflect(-lightDir, n), float3(0.0, 0.0, 1.0)), 0.0, 1.0), 18.0);
+        float rim = smoothstep(1.02, 1.28, field) * (1.0 - smoothstep(1.28, 2.2, field));
+        float3 metal = mix(colDark, colBlood, 0.35 + 0.65 * diff) + colHot * rim * 0.55 + colInk * spec * 0.72;
+        col = mix(col, metal, mask);
+    } else if (uMode == 1) {
+        // 01: DOMAIN-WARPED INK PLASMA
+        float2 d = uv - tp;
+        float dist = length(d);
+        float swirl = (1.6 + 1.8 * uEnergy) * exp(-dist * 3.4);
+        float cs = cos(swirl);
+        float sn = sin(swirl);
+        float2 p = (float2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + tp) * 2.8;
+
+        float2 q = float2(
+            fbm(p + float2(t * 0.22, -t * 0.14)),
+            fbm(p + float2(5.2 - t * 0.18, 1.3 + t * 0.20))
+        );
+        float2 r = float2(
+            fbm(p + 3.4 * q + float2(1.7 + t * 0.12, 9.2)),
+            fbm(p + 3.4 * q + float2(8.3, 2.8 - t * 0.15))
+        );
+        float f = fbm(p + 3.0 * r);
+        float ridge = smoothstep(0.62, 0.86, f);
+        col = mix(colBg, colDark, smoothstep(0.20, 0.52, f));
+        col = mix(col, colBlood, smoothstep(0.46, 0.74, f));
+        col = mix(col, colHot, ridge * 0.85);
+        col += colInk * smoothstep(0.80, 0.94, f) * 0.75;
+        col += colHot * exp(-dist * 5.0) * (0.18 + 0.32 * uEnergy);
+    } else if (uMode == 2) {
+        // 02: BLOOD-LANG.ORG BAYER HALFTONE DROPLET SDF
+        float2 cell = floor(fragCoord / 5.0);
+        float2 sampleUV = ((cell + 0.5) * 5.0 - 0.5 * res) / minDim;
+        float2 shift = (tp) * (0.28 + 0.22 * uEnergy);
+        float dDrop = sdBloodDrop(sampleUV - shift * 0.45, 0.42 + 0.03 * sin(t * 2.2));
+        float rings = 0.5 + 0.5 * sin(dDrop * 34.0 - t * 5.2);
+        float inside = smoothstep(0.03, -0.04, dDrop);
+        float aura = exp(-max(dDrop, 0.0) * 5.5) * (0.35 + 0.65 * rings);
+        float lum = clamp(inside * (0.72 + 0.28 * rings) + aura * 0.72, 0.0, 1.0);
+        float thresh = bayer4(cell);
+        float on = step(thresh, lum);
+        float hi = step(thresh, clamp(inside * 0.95 - 0.55 + uEnergy * 0.3, 0.0, 1.0));
+        col = mix(colBg, colBlood, on);
+        col = mix(col, colInk, hi * smoothstep(-0.12, -0.26, dDrop));
+    } else {
+        // 03: CHROMATIC WAVE INTERFERENCE TANK
+        float2 eA = float2(cos(t * 0.8) * 0.24, sin(t * 0.65) * 0.18);
+        float2 eB = tp;
+        float dA = length(uv - eA);
+        float dB = length(uv - eB);
+        float wR = sin(dA * 38.0 - t * 6.0) * exp(-dA * 2.0) + sin(dB * 40.0 - t * 6.6) * exp(-dB * 1.8) * (0.85 + 0.5 * uEnergy);
+        float wG = sin((dA + 0.008) * 38.0 - t * 6.0) * exp(-dA * 2.0) + sin((dB + 0.008) * 40.0 - t * 6.6) * exp(-dB * 1.8) * (0.85 + 0.5 * uEnergy);
+        float wB = sin((dA - 0.008) * 38.0 - t * 6.0) * exp(-dA * 2.0) + sin((dB - 0.008) * 40.0 - t * 6.6) * exp(-dB * 1.8) * (0.85 + 0.5 * uEnergy);
+        float cR = smoothstep(0.05, 0.95, 0.5 + 0.5 * wR);
+        float cG = smoothstep(0.35, 1.05, 0.5 + 0.5 * wG);
+        float cB = smoothstep(0.45, 1.10, 0.5 + 0.5 * wB);
+        col = colBg + float3(cR * 0.92, cG * 0.22 + cB * 0.12, cR * 0.25 + cB * 0.32);
+        col += colInk * smoothstep(0.86, 1.0, cR) * 0.45;
+        float scan = 0.88 + 0.12 * sin(fragCoord.y * 1.8);
+        col *= scan;
+    }
+
+    // Expanding shockwave ring on touch or SHOCKWAVE trigger
+    if (uPulse < 1.6) {
+        float distP = length(uv - tp);
+        float ringR = uPulse * 0.72;
+        float ring = exp(-abs(distP - ringR) * 42.0) * (1.0 - uPulse / 1.6);
+        col = mix(col, colInk, clamp(ring * 0.85, 0.0, 1.0));
+        col += colHot * ring * 0.55;
+    }
+
+    // Optional Bayer 4x4 halftone quantization overlay on any preset
+    if (uDither == 1 && uMode != 2) {
+        float2 dCell = floor(fragCoord / 5.0);
+        float luma = dot(col, float3(0.35, 0.45, 0.20));
+        float th = bayer4(dCell);
+        float lit = step(th, clamp(luma * 1.35, 0.0, 1.0));
+        float bright = step(th, clamp(luma * 1.35 - 0.58, 0.0, 1.0));
+        col = mix(colBg, colBlood, lit);
+        col = mix(col, colInk, bright);
+    }
+
+    // Subtle editorial vignette
+    float vig = 1.0 - smoothstep(0.42, 0.92, length(uv));
+    col *= (0.72 + 0.28 * vig);
+    return half4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+
+pub fn shader_mode_name(mode: i32) -> str {
+    if mode == 0i32 { "METABALLS" }
+    else if mode == 1i32 { "INK WARP" }
+    else if mode == 2i32 { "HALFTONE" }
+    else { "WAVE TANK" }
+}
+
+pub fn shader_speed_label(idx: i32) -> str {
+    if idx == 0i32 { "0.5x" }
+    else if idx == 2i32 { "2.0x" }
+    else { "1.0x" }
+}
+
+pub fn shader_speed_mult(idx: i32) -> f32 {
+    if idx == 0i32 { 0.45f32 }
+    else if idx == 2i32 { 1.95f32 }
+    else { 1.0f32 }
+}
+
+// ---------------------------------------------------------------------------
+// Custom android.view.View driving RuntimeShader (API 33+) at native VSYNC
+// ---------------------------------------------------------------------------
+
+@java.extend("android.view.View")
+@java.override(on_draw: "never", on_touch_event: "never")
+pub struct BloodShaderView {
+    pub sim_handle: u64,
+    pub paint: android.graphics.Paint,
+    pub shader_raw: u64,
+    pub has_agsl: bool,
+    pub decor_raw: u64,
+    pub last_ns: i64,
+}
+
+pub fn BloodShaderView.on_release(me: BloodShaderView) needs { ns.android.runtime.Jni } {
+    if me.shader_raw != 0u64 {
+        ns.android.runtime.Jni.delete_global_ref(ns.android.runtime.GlobalRef { raw: me.shader_raw })
+    }
+}
+
+pub fn BloodShaderView.on_draw(
+    mut me: BloodShaderView,
+    this: android.view_.View,
+    canvas: android.graphics.Canvas,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let now_ns = java.lang.System.nano_time()?
+    let dt = if me.last_ns == 0i64 {
+        0.016f32
+    } else {
+        clamp_f32((now_ns - me.last_ns).to_f32() / 1_000_000_000.0f32, 0.001f32, 0.05f32)
+    }
+    me.last_ns = now_ns
+
+    let w = this.get_width()?.to_f32()
+    let h = this.get_height()?.to_f32()
+    if w < 2.0f32 || h < 2.0f32 {
+        return
+    }
+
+    let (t, tx, ty, energy, pulse, mode, dither) = step_shader_sim(me.sim_handle, dt)
+
+    if me.has_agsl && me.shader_raw != 0u64 {
+        let _ = try {
+            provide { android.api.Check33 } {
+                let sh = android.graphics.RuntimeShader.from_raw(me.shader_raw)
+                sh.set_float_uniform_string_float_float("uRes", w, h)?
+                sh.set_float_uniform("uTime", t)?
+                sh.set_float_uniform_string_float_float("uTouch", tx, ty)?
+                sh.set_float_uniform("uEnergy", energy)?
+                sh.set_float_uniform("uPulse", pulse)?
+                sh.set_int_uniform("uMode", mode)?
+                sh.set_int_uniform("uDither", dither)?
+            }
+        } catch {
+            android.api.ApiUnavailable { .. } => ()
+            ns.android.runtime.JavaError.NullEnv
+            | ns.android.runtime.JavaError.NullRef { .. }
+            | ns.android.runtime.JavaError.Exception { .. }
+            | ns.android.runtime.JavaError.Message { .. } => ()
+        }
+        canvas.draw_rect_float_float_float_float_paint(0.0f32, 0.0f32, w, h, me.paint)?
+    } else {
+        // API 28-32 software Canvas fallback
+        canvas.draw_color(0xFF090909u32.to_i32())?
+        let cx = tx * w
+        let cy = ty * h
+        me.paint.set_color(0xFFDC1F3Au32.to_i32())?
+        canvas.draw_circle(cx, cy, 54.0f32 + energy * 24.0f32, me.paint)?
+    }
+
+    this.post_invalidate_on_animation()?
+}
+
+pub fn BloodShaderView.on_touch_event(
+    me: BloodShaderView,
+    this: android.view_.View,
+    ev: android.view_.MotionEvent,
+) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let w = this.get_width()?.to_f32()
+    let h = this.get_height()?.to_f32()
+    if w < 1.0f32 || h < 1.0f32 {
+        return true
+    }
+    let nx = clamp_f32(ev.get_x()? / w, 0.02f32, 0.98f32)
+    let ny = clamp_f32(ev.get_y()? / h, 0.02f32, 0.98f32)
+    let action = ev.get_action_masked()?
+
+    if action == 0i32 {
+        let parent = this.get_parent()?
+        if !parent.is_null() {
+            parent.request_disallow_intercept_touch_event(true)?
+        }
+        touch_shader_sim(me.sim_handle, nx, ny, true, true)
+        haptic_tick(me.decor_raw)
+    } else if action == 2i32 {
+        touch_shader_sim(me.sim_handle, nx, ny, true, false)
+    } else if action == 1i32 || action == 3i32 {
+        touch_shader_sim(me.sim_handle, nx, ny, false, false)
+    }
+    true
+}
+
+@java.lambda
+pub struct BuildShaderView {
+    pub handles: AppHandles,
+}
+
+pub fn BuildShaderView.call(
+    me: BuildShaderView,
+    ctx: android.content.Context,
+) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let paint = android.graphics.Paint.new_int(1i32)?
+    let (shader_raw, has_agsl) = try {
+        provide { android.api.Check33 } {
+            let sh = android.graphics.RuntimeShader.new(BLOOD_AGSL_SOURCE)?
+            let _ = paint.set_shader(sh.as_shader())?
+            let gref = ns.android.runtime.Jni.new_global_ref(sh.as_raw())?
+            (gref.raw, true)
+        }
+    } catch {
+        android.api.ApiUnavailable { .. } => (0u64, false)
+        ns.android.runtime.JavaError.NullEnv
+        | ns.android.runtime.JavaError.NullRef { .. }
+        | ns.android.runtime.JavaError.Exception { .. }
+        | ns.android.runtime.JavaError.Message { .. } => (0u64, false)
+    }
+    set_shader_has_agsl(me.handles.sim_handle, has_agsl)
+    BloodShaderView {
+        sim_handle: me.handles.sim_handle,
+        paint,
+        shader_raw,
+        has_agsl,
+        decor_raw: me.handles.decor_raw,
+        last_ns: 0i64,
+    }.into_java_context(ctx)?
+}
+
+// ---------------------------------------------------------------------------
+// Control click lambdas
+// ---------------------------------------------------------------------------
+
+@java.lambda
+pub struct ShaderPresetClick {
+    pub handles: AppHandles,
+    pub mode: i32,
+}
+
+pub fn ShaderPresetClick.call(me: ShaderPresetClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    set_shader_mode(me.handles.sim_handle, me.mode)
+    haptic_tick(me.handles.decor_raw)
+    let rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.shader_rev_raw)
+    rev.set(rev.get()? + 1)?
+}
+
+@java.lambda
+pub struct ShaderToggleDitherClick {
+    pub handles: AppHandles,
+}
+
+pub fn ShaderToggleDitherClick.call(me: ShaderToggleDitherClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    toggle_shader_dither(me.handles.sim_handle)
+    haptic_tick(me.handles.decor_raw)
+    let rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.shader_rev_raw)
+    rev.set(rev.get()? + 1)?
+}
+
+@java.lambda
+pub struct ShaderCycleSpeedClick {
+    pub handles: AppHandles,
+}
+
+pub fn ShaderCycleSpeedClick.call(me: ShaderCycleSpeedClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    cycle_shader_speed(me.handles.sim_handle)
+    haptic_tick(me.handles.decor_raw)
+    let rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.shader_rev_raw)
+    rev.set(rev.get()? + 1)?
+}
+
+@java.lambda
+pub struct ShaderPulseClick {
+    pub handles: AppHandles,
+}
+
+pub fn ShaderPulseClick.call(me: ShaderPulseClick) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    trigger_shader_pulse(me.handles.sim_handle)
+    haptic_tick(me.handles.decor_raw)
+    let rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.shader_rev_raw)
+    rev.set(rev.get()? + 1)?
+}
+
+// ---------------------------------------------------------------------------
+// Wave 5 Compose Screen (`@java.compose` + `needs { compose.Ui }` + inline layouts)
+// ---------------------------------------------------------------------------
+
+@java.compose
+pub struct DemoShaderScreen {
+    pub handles: AppHandles,
+}
+
+pub fn DemoShaderScreen.render(me: DemoShaderScreen) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let _rev = androidx.compose.runtime.MutableIntState.from_raw(me.handles.shader_rev_raw).get()?
+    let (mode, dither, speed_idx, has_agsl, pulses) = read_shader_ui(me.handles.sim_handle)
+    let c = compose.composer()
+
+    compose.column(compose.fill_max()?) {
+        draw_blood_top_bar(
+            me.handles,
+            "<- EXAMPLES",
+            ROUTE_EXAMPLES,
+            "SHADER.BLOOD",
+            "AGSL GPU",
+            c,
+        )?
+
+        let scroll = compose.remember_scroll()?
+        let body_mod = compose.fill_max()?
+            .vertical_scroll_default(scroll)?
+            .padding_hv(16.0, 12.0)?
+
+        compose.column(body_mod) {
+            // 1. Live GPU RuntimeShader viewport (native android.view.View via AndroidView)
+            compose.card(compose.fill_w()?, col_surface(), 4.0, 2.0, 2.0) {
+                compose.android_view(
+                    BuildShaderView { handles: me.handles }.remember_ui()?,
+                    compose.fill_w()?.height(320.0)?,
+                )?
+            }?
+
+            compose.spacer(8.0)?
+            compose.row_between(compose.fill_w()?) {
+                compose.text(
+                    "TOUCH + DRAG GPU VIEWPORT · ${shader_mode_name(mode)}",
+                    col_ink_3(),
+                    10.0,
+                )?
+                compose.text(
+                    if has_agsl { "API 33+ AGSL" } else { "CANVAS FALLBACK" },
+                    if has_agsl { col_blood_kick() } else { col_ink_2() },
+                    10.0,
+                )?
+            }?
+
+            // 2. Shader Presets (4 Blood / Anomaly GPU programs)
+            compose.spacer(12.0)?
+            compose.text("SHADER PROGRAM", col_ink_3(), 10.0)?
+            compose.spacer(6.0)?
+            compose.row_between(compose.fill_w()?) {
+                compose.button(
+                    "METABALLS",
+                    if mode == 0 { col_blood() } else { col_surface_raised() },
+                    if mode == 0 { col_ground() } else { col_ink() },
+                    ShaderPresetClick { handles: me.handles, mode: 0 }.remember_ui()?,
+                )?
+                compose.button(
+                    "INK WARP",
+                    if mode == 1 { col_blood() } else { col_surface_raised() },
+                    if mode == 1 { col_ground() } else { col_ink() },
+                    ShaderPresetClick { handles: me.handles, mode: 1 }.remember_ui()?,
+                )?
+                compose.button(
+                    "HALFTONE",
+                    if mode == 2 { col_blood() } else { col_surface_raised() },
+                    if mode == 2 { col_ground() } else { col_ink() },
+                    ShaderPresetClick { handles: me.handles, mode: 2 }.remember_ui()?,
+                )?
+                compose.button(
+                    "WAVES",
+                    if mode == 3 { col_blood() } else { col_surface_raised() },
+                    if mode == 3 { col_ground() } else { col_ink() },
+                    ShaderPresetClick { handles: me.handles, mode: 3 }.remember_ui()?,
+                )?
+            }?
+
+            // 3. Real-time Uniform Controls
+            compose.spacer(12.0)?
+            compose.text("GPU UNIFORMS", col_ink_3(), 10.0)?
+            compose.spacer(6.0)?
+            compose.row_between(compose.fill_w()?) {
+                compose.button(
+                    if dither == 1 { "BAYER 4x4: ON" } else { "BAYER 4x4: OFF" },
+                    if dither == 1 { col_blood() } else { col_surface_raised() },
+                    if dither == 1 { col_ground() } else { col_ink() },
+                    ShaderToggleDitherClick { handles: me.handles }.remember_ui()?,
+                )?
+                compose.button(
+                    "SPEED ${shader_speed_label(speed_idx)}",
+                    col_surface_raised(),
+                    col_ink(),
+                    ShaderCycleSpeedClick { handles: me.handles }.remember_ui()?,
+                )?
+                compose.button(
+                    "SHOCKWAVE",
+                    col_blood(),
+                    col_ground(),
+                    ShaderPulseClick { handles: me.handles }.remember_ui()?,
+                )?
+            }?
+
+            // 4. Architecture Telemetry Card
+            compose.spacer(14.0)?
+            compose.card(compose.fill_w()?, col_surface(), 4.0, 14.0, 12.0) {
+                compose.text("DIRECT ANDROID JNI · SKIA RUNTIMESHADER", col_blood_kick(), 10.0)?
+                compose.spacer(4.0)?
+                compose.text(
+                    "android.graphics.RuntimeShader gated by Blood's compile-time `android.api.Check33` effect, painted into a custom @java.extend(\"android.view.View\") at native VSYNC with zero Compose recomposition per frame.",
+                    col_ink_2(),
+                    11.5,
+                )?
+                compose.spacer(6.0)?
+                compose.text(
+                    "MODE=${shader_mode_name(mode)}  |  BAYER=${if dither == 1 { "ON" } else { "OFF" }}  |  SPEED=${shader_speed_label(speed_idx)}  |  PULSES=$pulses",
+                    col_ink_3(),
+                    10.5,
+                )?
+            }?
+        }?
+    }?
+}

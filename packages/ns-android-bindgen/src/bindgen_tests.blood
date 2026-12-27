@@ -856,3 +856,22 @@ test "java.compose supports implicit-composer render and compose.inc synthesizes
     assert scan.extended[1u64].blood_type == "NsIntAction"
     assert scan.extended[1u64].base_java == "kotlin.jvm.functions.Function0"
 }
+
+test "emit_keep_rules keeps all SlotAlloc JNI helper classes for R8 release builds" {
+    let classes: Map<str, BindingEntry> = Map.new()
+    classes.insert("androidx/compose/runtime/Composer", BindingEntry { class_id: 1u32, full: true })
+    classes.insert("androidx/compose/ui/Modifier", BindingEntry { class_id: 2u32, full: false })
+    let alloc = SlotAlloc { class_ids: Map.new(), next_class: 0u64, next_member: 0u64 }
+    alloc.class_ids.insert("androidx/compose/ui/node/ComposeUiNode", 0u64)
+    alloc.class_ids.insert("androidx/compose/ui/node/ComposeUiNode$$Companion", 1u64)
+    alloc.class_ids.insert("androidx/compose/ui/Modifier", 2u64)
+    alloc.class_ids.insert("com/tns/gen/foo/Bar", 3u64)
+    let sample_code = "\"(Landroidx/compose/ui/Modifier;Landroidx/compose/ui/semantics/Role;Landroidx/compose/foundation/layout/Arrangement$$$$Horizontal;)V\""
+    let rules = emit_keep_rules(classes, alloc, sample_code, "")
+    assert rules.contains("-keep class androidx.compose.ui.node.ComposeUiNode { public protected *; }")
+    assert rules.contains("-keep class androidx.compose.ui.node.ComposeUiNode$$Companion { public protected *; }")
+    assert rules.contains("-keep class androidx.compose.ui.Modifier { public protected *; }")
+    assert rules.contains("-keepnames class androidx.compose.ui.semantics.Role { void <init>(); }")
+    assert rules.contains("-keepnames class androidx.compose.foundation.layout.Arrangement$$Horizontal { void <init>(); }")
+    assert !rules.contains("com.tns.gen.foo.Bar")
+}

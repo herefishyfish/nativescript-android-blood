@@ -64,6 +64,7 @@ pub fn MainActivity.on_create(
     let sym_filter_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
     let jni_hits_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
     let sys_rev_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
+    let shader_rev_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
     let sensor_active_st = androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(0i32)?
     let sim_handle = create_sim_handle()
     let sensor_listener = AccelSensorListener { sim_handle }.into_java()?
@@ -96,6 +97,7 @@ pub fn MainActivity.on_create(
         sym_filter_raw: ns.android.runtime.Jni.new_global_ref(sym_filter_st.as_raw())?.raw,
         jni_hits_raw: ns.android.runtime.Jni.new_global_ref(jni_hits_st.as_raw())?.raw,
         sys_rev_raw: ns.android.runtime.Jni.new_global_ref(sys_rev_st.as_raw())?.raw,
+        shader_rev_raw: ns.android.runtime.Jni.new_global_ref(shader_rev_st.as_raw())?.raw,
         sensor_active_raw,
         sensor_listener_raw,
         activity_raw,
@@ -291,9 +293,13 @@ pub fn BloodRouteContent.call(
         composer.start_replace_group(0x53454E53i32)?
         DemoSensorsScreen { handles: me.handles }.call(composer)?
         composer.end_replace_group()?
-    } else {
+    } else if target == ROUTE_SYSTEM {
         composer.start_replace_group(0x53595354i32)?
         DemoSystemScreen { handles: me.handles }.call(composer)?
+        composer.end_replace_group()?
+    } else {
+        composer.start_replace_group(0x53484144i32)?
+        DemoShaderScreen { handles: me.handles }.compose_static(composer)?
         composer.end_replace_group()?
     }
     composer.end_replace_group()?

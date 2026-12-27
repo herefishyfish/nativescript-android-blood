@@ -1,10 +1,16 @@
 # nativescript-android-blood
 
-Build Android apps in Blood with no JavaScript engine, no Kotlin, and no C code.
+Build Android apps — both classic Android Views and Jetpack Compose — in Blood with no JavaScript engine, no Kotlin, and no C code.
 
-NativeScript publishes a metadata generator that describes every Android SDK class and Maven dependency class in three binary files. `ns-blood-gen` reads those files and scans your Blood source code to generate typed Blood bindings, JNI proxy dispatch code, Java proxy classes, and R8 keep rules.
+NativeScript publishes a metadata generator that describes every Android SDK class and Maven dependency class in three binary files. `ns-blood-gen` reads those files (plus static Compose/Kotlin metadata in `nsClassFacts.tsv`) and scans your Blood source code to generate typed Blood bindings, JNI proxy dispatch code, Java/ASM `@FastNative` proxy classes, and R8 keep rules.
 
-[`examples/hello-blood-activity/src/app.blood`](examples/hello-blood-activity/src/app.blood) is the sample app. It subclasses `android.app.Activity`, creates a `TextView` and a `MaterialButton`, counts taps in Blood state, and displays a Material `Snackbar`.
+This repository includes three runnable Android apps:
+
+- [`examples/hello-blood-compose`](examples/hello-blood-compose/src/app.blood) — 10-demo Jetpack Compose + direct Android JNI showcase (drum sequencer with `AudioTrack`, 5-finger touch field, spring physics, CRT scope, 10k `LazyColumn`, device APIs, classic Views, accelerometer spirit level, system services, and an API 33+ `RuntimeShader` AGSL GPU shader).
+- [`examples/compose-internals-lab`](examples/compose-internals-lab/src/lab.blood) — Wave 5 Compose internals lab proving `@java.compose` smart skipping, `DerivedState`, inline `CompositionLocal`, `compose.layout` + ASM `MeasurePolicy`, dual-interface `LayoutModifierNode` + `DrawModifierNode`, and a standalone `Recomposer` + `Applier<View>`.
+- [`examples/hello-blood-activity`](examples/hello-blood-activity/src/app.blood) — Classic Android Views + Material 3 showcase with a custom ARM64 particle-physics `android.view.View`.
+
+See [`docs/compose.md`](docs/compose.md) for the full Jetpack Compose guide (`@java.compose`, `needs { compose.Ui }`, inline containers, state actions, and direct Compose internals).
 
 ![Hello Blood running on a Pixel 7 next to app.blood](docs/hello-blood-x.png)
 
@@ -49,7 +55,27 @@ Gradle runs these steps in order:
 6. `bloodBuildAndroid` stages `packages/ns-android-runtime` and `examples/hello-blood-activity` into `android-host/app/build/blood-workspace` and runs `blood build hello_blood_activity --target android-arm64 --emit cdylib --release` to write `android-host/app/src/main/jniLibs/arm64-v8a/libhello_blood_activity.so`.
 7. The Android Gradle plugin compiles Java, runs R8 on release builds, and packages the APK under `android-host/app/build/outputs/apk`.
 
-Release builds sign with the debug keystore so you can install them locally. Replace `signingConfig` in `android-host/app/build.gradle` before publishing.
+Release builds run R8 (`minifyEnabled = true`, `shrinkResources = true`) using the generated `ns-keep-rules.pro` and sign with the debug keystore so they install locally. Replace `signingConfig` in `android-host/app/build.gradle` before publishing.
+
+Pass Gradle properties to build any example (or install multiple examples side-by-side with distinct package IDs):
+
+```powershell
+# BLOOD Compose (10-demo Compose + JNI showcase)
+.\gradlew.bat :app:assembleRelease `
+    "-PbloodPackage=hello_blood_compose" `
+    "-PbloodAppDir=examples/hello-blood-compose" `
+    "-PbloodMainActivity=com.tns.gen.androidx.activity.ComponentActivity_MainActivity" `
+    "-PbloodAppId=dev.blooddroid.compose" `
+    "-PbloodAppLabel=BLOOD Compose"
+
+# BLOOD Views (classic Android Views + PhysicsView)
+.\gradlew.bat :app:assembleRelease `
+    "-PbloodPackage=hello_blood_activity" `
+    "-PbloodAppDir=examples/hello-blood-activity" `
+    "-PbloodMainActivity=com.tns.gen.android.app.Activity_MainActivity" `
+    "-PbloodAppId=dev.blooddroid.views" `
+    "-PbloodAppLabel=BLOOD Views"
+```
 
 ## Run checks and tests without Android
 
@@ -74,7 +100,10 @@ Those commands do not require Gradle or an Android SDK. They test against the me
 | `packages/ns-sbg-emit` | Turns a proxy manifest into Java subclasses and interface implementations under `com.tns.gen`. |
 | `packages/ns-android-bindgen` | Scans Blood source files, resolves Java overrides, and emits bindings, dispatch code, proxy manifests, and R8 rules. |
 | `packages/ns-blood-gen` | CLI tool that loads metadata, runs `ns-android-bindgen`, and invokes `ns-sbg-emit`. |
-| `examples/hello-blood-activity` | Sample Android activity that uses `TextView`, `MaterialButton`, `LinearLayout`, and `Snackbar`. |
+| `examples/hello-blood-activity` | Classic Android Views + Material 3 showcase with a custom ARM64 particle-physics `View`. |
+| `examples/hello-blood-compose` | 10-demo Jetpack Compose + direct Android JNI showcase (including AGSL `RuntimeShader`). |
+| `examples/compose-internals-lab` | Compose internals lab (`@java.compose`, `compose.Ui`, ASM `MeasurePolicy` & `Modifier.Node`, standalone `Recomposer`). |
+| `docs/compose.md` | Jetpack Compose guide and API reference for Blood. |
 | `android-host` | Gradle project with `gradle/ns-metadata.gradle` and `gradle/blood.gradle`. |
 
 ## Write an app

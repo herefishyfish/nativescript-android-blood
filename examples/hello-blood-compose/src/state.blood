@@ -15,6 +15,7 @@ pub const ROUTE_ANDROID: i32 = 7i32
 pub const ROUTE_VIEWS: i32 = 8i32
 pub const ROUTE_SENSORS: i32 = 9i32
 pub const ROUTE_SYSTEM: i32 = 10i32
+pub const ROUTE_SHADER: i32 = 11i32
 
 /// Returns the parent route for back navigation, or -1 to let Android finish.
 pub fn route_parent(route: i32) -> i32 {
@@ -47,6 +48,7 @@ pub struct AppHandles {
     pub sym_filter_raw: u64,
     pub jni_hits_raw: u64,
     pub sys_rev_raw: u64,
+    pub shader_rev_raw: u64,
     pub sensor_active_raw: u64,
     pub sensor_listener_raw: u64,
     pub activity_raw: u64,
@@ -142,6 +144,21 @@ pub struct SimState {
     pub acc_tare_y: f32,
     pub acc_peak_g: f32,
     pub acc_samples: i32,
+
+    // 10: shader.blood AGSL GPU RuntimeShader state
+    pub shader_time: f32,
+    pub shader_tx: f32,
+    pub shader_ty: f32,
+    pub shader_target_x: f32,
+    pub shader_target_y: f32,
+    pub shader_touching: bool,
+    pub shader_energy: f32,
+    pub shader_pulse: f32,
+    pub shader_mode: i32,
+    pub shader_dither: i32,
+    pub shader_speed_idx: i32,
+    pub shader_has_agsl: bool,
+    pub shader_pulses: i32,
 }
 
 pub fn make_preset_grid(preset: i32) -> Vec<i32> {
@@ -262,6 +279,20 @@ pub fn SimState.new() -> SimState {
         acc_tare_y: 0.0f32,
         acc_peak_g: 1.0f32,
         acc_samples: 0i32,
+
+        shader_time: 0.0f32,
+        shader_tx: 0.5f32,
+        shader_ty: 0.5f32,
+        shader_target_x: 0.5f32,
+        shader_target_y: 0.5f32,
+        shader_touching: false,
+        shader_energy: 0.25f32,
+        shader_pulse: 2.0f32,
+        shader_mode: 0i32,
+        shader_dither: 0i32,
+        shader_speed_idx: 1i32,
+        shader_has_agsl: true,
+        shader_pulses: 0i32,
     }
 }
 
@@ -475,6 +506,108 @@ pub fn sim_reset_accel_peak(handle: u64) {
     }
 }
 
+pub fn step_shader_sim(sim_handle: u64, dt: f32) -> (f32, f32, f32, f32, f32, i32, i32) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            let mult = shader_speed_mult(st.shader_speed_idx)
+            st.shader_time = st.shader_time + dt * mult
+            if !st.shader_touching {
+                st.shader_target_x = 0.5f32 + cos_f32(st.shader_time * 0.55f32) * 0.14f32
+                st.shader_target_y = 0.5f32 + sin_f32(st.shader_time * 0.42f32) * 0.12f32
+            }
+            let follow = clamp_f32(dt * 12.0f32, 0.0f32, 1.0f32)
+            st.shader_tx = st.shader_tx + (st.shader_target_x - st.shader_tx) * follow
+            st.shader_ty = st.shader_ty + (st.shader_target_y - st.shader_ty) * follow
+            let target_e = if st.shader_touching { 1.0f32 } else { 0.18f32 }
+            st.shader_energy = st.shader_energy + (target_e - st.shader_energy) * clamp_f32(dt * 5.0f32, 0.0f32, 1.0f32)
+            if st.shader_pulse < 2.0f32 {
+                st.shader_pulse = st.shader_pulse + dt * 1.45f32
+            }
+            (st.shader_time, st.shader_tx, st.shader_ty, st.shader_energy, st.shader_pulse, st.shader_mode, st.shader_dither)
+        }
+    } else {
+        (0.0f32, 0.5f32, 0.5f32, 0.2f32, 2.0f32, 0i32, 0i32)
+    }
+}
+
+pub fn touch_shader_sim(sim_handle: u64, nx: f32, ny: f32, touching: bool, fire_pulse: bool) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.shader_target_x = nx
+            st.shader_target_y = ny
+            st.shader_touching = touching
+            if touching {
+                st.shader_energy = 1.0f32
+            }
+            if fire_pulse {
+                st.shader_pulse = 0.0f32
+                st.shader_pulses = st.shader_pulses + 1i32
+            }
+        }
+    }
+}
+
+pub fn set_shader_mode(sim_handle: u64, mode: i32) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.shader_mode = mode
+            st.shader_pulse = 0.0f32
+        }
+    }
+}
+
+pub fn toggle_shader_dither(sim_handle: u64) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.shader_dither = if st.shader_dither == 0i32 { 1i32 } else { 0i32 }
+        }
+    }
+}
+
+pub fn cycle_shader_speed(sim_handle: u64) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.shader_speed_idx = (st.shader_speed_idx + 1i32) % 3i32
+        }
+    }
+}
+
+pub fn trigger_shader_pulse(sim_handle: u64) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.shader_pulse = 0.0f32
+            st.shader_energy = 1.0f32
+            st.shader_pulses = st.shader_pulses + 1i32
+        }
+    }
+}
+
+pub fn set_shader_has_agsl(sim_handle: u64, has_agsl: bool) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            st.shader_has_agsl = has_agsl
+        }
+    }
+}
+
+pub fn read_shader_ui(sim_handle: u64) -> (i32, i32, i32, bool, i32) {
+    if borrow_sim(sim_handle) is .Some(slot) {
+        defer std.sync.Shared.release_mutex(move slot)
+        std.sync.Shared.with_mutex(slot) { st =>
+            (st.shader_mode, st.shader_dither, st.shader_speed_idx, st.shader_has_agsl, st.shader_pulses)
+        }
+    } else {
+        (0i32, 0i32, 1i32, false, 0i32)
+    }
+}
+
 test "route_parent unwinds demos to examples to home to exit" {
     assert route_parent(ROUTE_BEAT) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_TOUCH) == ROUTE_EXAMPLES
@@ -485,6 +618,7 @@ test "route_parent unwinds demos to examples to home to exit" {
     assert route_parent(ROUTE_VIEWS) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_SENSORS) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_SYSTEM) == ROUTE_EXAMPLES
+    assert route_parent(ROUTE_SHADER) == ROUTE_EXAMPLES
     assert route_parent(ROUTE_EXAMPLES) == ROUTE_HOME
     assert route_parent(ROUTE_HOME) == -1i32
 }
