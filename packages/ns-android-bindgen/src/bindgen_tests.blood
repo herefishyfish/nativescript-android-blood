@@ -754,3 +754,105 @@ pub fn CanvasView.on_draw(
     }
     assert has_canvas
 }
+
+test "java.compose parses component fields, render sig, and synthesizes NsRestart proxy" {
+    let scan = SourceScan.new()
+    let src = "namespace demo\n"
+    src.push("@java.compose\n")
+    src.push("pub struct CounterBadge {\n")
+    src.push("    pub label: str,\n")
+    src.push("    pub count: i32,\n")
+    src.push("}\n")
+    src.push("pub fn CounterBadge.render(me: CounterBadge, composer: androidx.compose.runtime.Composer, changed: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {}\n")
+    scan.add_source(src)?
+    scan.finalize()?
+
+    assert scan.compose_components.len() == 1u64
+    let comp = scan.compose_components[0u64]
+    assert comp.blood_type == "CounterBadge"
+    assert comp.fields.len() == 2u64
+    assert comp.fields[0u64].name == "label"
+    assert comp.fields[0u64].type_str == "str"
+    assert comp.fields[1u64].name == "count"
+    assert comp.fields[1u64].type_str == "i32"
+    assert comp.render_has_changed
+    assert comp.render_has_fails
+
+    assert scan.extended.len() == 1u64
+    let ext = scan.extended[0u64]
+    assert ext.blood_type == "CounterBadge_NsRestart"
+    assert ext.base_java == "kotlin.jvm.functions.Function2"
+    assert ext.is_lambda
+    assert ext.is_compose_restart
+    assert ext.overrides.len() == 1u64
+    assert ext.overrides[0u64].has_this
+}
+
+test "emit_composer_helpers emits SlotTable remember and cached start_layout_node" {
+    let classes: Map<str, BindingEntry> = Map.new()
+    classes.insert("androidx/compose/runtime/ScopeUpdateScope", BindingEntry { class_id: 1u32, full: true })
+    classes.insert("androidx/compose/runtime/Composer$$Companion", BindingEntry { class_id: 2u32, full: true })
+    classes.insert("androidx/compose/runtime/MutableIntState", BindingEntry { class_id: 3u32, full: true })
+    classes.insert("androidx/compose/runtime/State", BindingEntry { class_id: 4u32, full: true })
+    classes.insert("androidx/compose/ui/Modifier", BindingEntry { class_id: 5u32, full: true })
+    classes.insert("androidx/compose/ui/layout/MeasurePolicy", BindingEntry { class_id: 6u32, full: true })
+    classes.insert("androidx/compose/ui/ComposedModifierKt", BindingEntry { class_id: 7u32, full: true })
+    classes.insert("androidx/compose/runtime/CompositionLocalMap", BindingEntry { class_id: 8u32, full: true })
+    classes.insert("kotlin/jvm/functions/Function0", BindingEntry { class_id: 9u32, full: true })
+    classes.insert("kotlin/jvm/functions/Function2", BindingEntry { class_id: 10u32, full: true })
+    let alloc = SlotAlloc { class_ids: Map.new(), next_class: 0u64, next_member: 0u64 }
+    let out = ""
+    emit_composer_helpers(mut out, classes, mut alloc)
+    assert out.contains("pub fn Composer.remember_slot(")
+    assert out.contains("pub fn Composer.remember_slot_i32(")
+    assert out.contains("pub fn Composer.remember_int_state(")
+    assert out.contains("pub fn Composer.remember_derived_state(")
+    assert out.contains("pub fn Composer.start_layout_node(")
+    assert out.contains("ComposeUiNode$$$$Companion")
+
+    let prelude = ""
+    classes.insert("androidx/compose/runtime/Composer", BindingEntry { class_id: 11u32, full: true })
+    classes.insert("androidx/compose/ui/Modifier$$Companion", BindingEntry { class_id: 12u32, full: true })
+    classes.insert("androidx/compose/material3/TextKt", BindingEntry { class_id: 13u32, full: true })
+    classes.insert("androidx/compose/foundation/layout/SpacerKt", BindingEntry { class_id: 14u32, full: true })
+    classes.insert("androidx/compose/runtime/ProvidedValue", BindingEntry { class_id: 15u32, full: true })
+    emit_compose_prelude(mut prelude, classes, mut alloc)
+    assert prelude.contains("namespace compose")
+    assert prelude.contains("pub service Scope")
+    assert prelude.contains("pub bundle Ui = { ns.android.runtime.Jni, compose.Scope }")
+    assert prelude.contains("pub fn column(")
+    assert prelude.contains("pub fn column_spaced(")
+    assert prelude.contains("pub fn row_between(")
+    assert prelude.contains("pub fn row_spaced(")
+    assert prelude.contains("pub fn box_(")
+    assert prelude.contains("pub fn card(")
+    assert prelude.contains("pub fn divider(")
+    assert prelude.contains("pub fn layout(")
+    assert prelude.contains("pub fn provide_local(")
+    assert prelude.contains("c.start_provider(provided)?")
+    assert prelude.contains("pub fn text(")
+    assert prelude.contains("pub fn spacer(")
+    assert prelude.contains("pub fn remember_int(")
+}
+
+test "java.compose supports implicit-composer render and compose.inc synthesizes NsIntAction" {
+    let scan = SourceScan.new()
+    let src = "namespace demo\n"
+    src.push("@java.compose\n")
+    src.push("pub struct CounterCard { pub count: androidx.compose.runtime.MutableIntState }\n")
+    src.push("pub fn CounterCard.render(me: CounterCard) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+    src.push("    let _ = compose.inc(me.count)?\n")
+    src.push("}\n")
+    scan.add_source(src)?
+    scan.finalize()?
+
+    assert scan.compose_components.len() == 1u64
+    let comp = scan.compose_components[0u64]
+    assert !comp.render_takes_composer
+    assert !comp.render_has_changed
+    assert comp.render_needs_jni
+    assert scan.has_int_action
+    assert scan.extended.len() == 2u64
+    assert scan.extended[1u64].blood_type == "NsIntAction"
+    assert scan.extended[1u64].base_java == "kotlin.jvm.functions.Function0"
+}

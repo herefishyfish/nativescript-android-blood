@@ -114,6 +114,24 @@ layer MockJni(move thrown: std.sync.Shared<std.sync.Atomic<i64>>, move last_ptr:
     fn set_pending_ptr(ptr: i64) fails { JavaError } {
         std.sync.Shared.with(last_ptr) { a => a.store(ptr, .Relaxed) }
     }
+    fn is_same_object(a: u64, b: u64) -> bool fails { JavaError } {
+        a == b
+    }
+}
+
+test "compose bitmask helpers match Compose 1.7 ABI" {
+    assert compose_same_bits(0i32) == 2i32
+    assert compose_different_bits(0i32) == 4i32
+    assert compose_static_bits(0i32) == 6i32
+    assert compose_same_bits(1i32) == 16i32
+    assert compose_different_bits(1i32) == 32i32
+    assert compose_static_bits(1i32) == 48i32
+    // updateChangedFlags turns Different (0b010 -> 4) into Same (0b001 -> 2),
+    // keeps Static (0b011 -> 6) as Static, and preserves force bit (1).
+    assert compose_update_changed_flags(0i32 | 1i32) == 1i32
+    assert compose_update_changed_flags(4i32 | 1i32) == (2i32 | 1i32)
+    assert compose_update_changed_flags(6i32 | 1i32) == (6i32 | 1i32)
+    assert compose_update_changed_flags((32i32 | 6i32) | 1i32) == (16i32 | 6i32 | 1i32)
 }
 
 test "utf8 utf16 round trips" {
@@ -492,5 +510,48 @@ test "android api level gates reject older SDK and pass newer SDK" {
         assert lv29 == 35i32
         let lv35 = provide { android.api.Check35 } { android.api.Api35.level() }
         assert lv35 == 35i32
+    }
+}
+
+test "compose_forward_param shifts 3-bit changed state across slots" {
+    let parent_dirty = compose_same_bits(0i32) | compose_different_bits(1i32) | compose_static_bits(2i32)
+    assert compose_forward_param(parent_dirty, 0i32, 0i32) == compose_same_bits(0i32)
+    assert compose_forward_param(parent_dirty, 1i32, 0i32) == compose_different_bits(0i32)
+    assert compose_forward_param(parent_dirty, 2i32, 1i32) == compose_static_bits(1i32)
+    assert compose_forward_param(parent_dirty, 0i32, 2i32) == compose_same_bits(2i32)
+}
+
+priv fn run_scoped_jni(body: () -> () fails E) needs { Jni } fails { JavaError, E } {
+    body()?
+}
+
+test "pure-Blood Compose value-class packers match JVM bit layouts and trailing closures forward Jni" {
+    assert compose_color(0xFFDC1F3Au32) == (0xFFDC1F3Au64 << 32u64).to_i64()
+    assert compose_sp(12.0f32) == 0x0000_0001_4140_0000i64
+    assert compose_em(1.5f32) == 0x0000_0002_3FC0_0000i64
+    let sz = compose_size(1080.0f32, 240.5f32)
+    assert compose_size_width(sz) == 1080.0f32
+    assert compose_size_height(sz) == 240.5f32
+    let off = compose_offset(18.5f32, 36.25f32)
+    assert compose_size_width(off) == 18.5f32
+    assert compose_size_height(off) == 36.25f32
+
+    let thrown = std.sync.Shared.new_atomic(0i64)
+    let thrown_m = std.sync.Shared.share(thrown)
+    let last = std.sync.Shared.new_atomic(0i64)
+    let last_m = std.sync.Shared.share(last)
+    let frames = std.sync.Shared.new_atomic(0i64)
+    let frames_m = std.sync.Shared.share(frames)
+    defer std.sync.Shared.release_atomic(move thrown)
+    defer std.sync.Shared.release_atomic(move last)
+    defer std.sync.Shared.release_atomic(move frames)
+
+    provide { MockJni(move thrown_m, move last_m, move frames_m, 35i32) } {
+        let ran = 0i32
+        run_scoped_jni() {
+            let lv = Jni.cached_sdk_int()?
+            ran = lv
+        }?
+        assert ran == 35i32
     }
 }

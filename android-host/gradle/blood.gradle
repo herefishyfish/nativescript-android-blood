@@ -1,4 +1,15 @@
+buildscript {
+    repositories { mavenCentral() }
+    dependencies {
+        classpath 'org.ow2.asm:asm:9.7'
+    }
+}
+
+import groovy.json.JsonSlurper
 import org.gradle.internal.os.OperatingSystem
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 
 def isWindows = OperatingSystem.current().windows
 def bloodRoot = rootProject.file('..')
@@ -406,11 +417,126 @@ Workspace {
     }
 }
 
+abstract class CompileAsmSbgProxies extends DefaultTask {
+    @InputDirectory abstract DirectoryProperty getSbgDir()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+    @Inject abstract FileSystemOperations getFs()
+
+    @TaskAction void emit() {
+        def outRoot = outputDir.get().asFile
+        fs.delete { delete outRoot }
+        outRoot.mkdirs()
+        def manifestFile = new File(sbgDir.get().asFile, 'ns-sbg-asm.json')
+        if (!manifestFile.isFile()) return
+        def parsed = new JsonSlurper().parse(manifestFile)
+        def classes = parsed.classes ?: []
+        for (def cls : classes) {
+            byte[] bytes = emitProxyClass(cls)
+            def outFile = new File(outRoot, "${cls.proxy}.class")
+            outFile.parentFile.mkdirs()
+            outFile.bytes = bytes
+        }
+    }
+
+    static byte[] emitProxyClass(def cls) {
+        String proxy = cls.proxy.toString()
+        String base = cls.base.toString()
+        boolean isIface = cls.is_interface as boolean
+        int typeId = (cls.type_id as Number).intValue()
+        String superName = isIface ? 'java/lang/Object' : base
+        def ifaceList = new ArrayList<String>()
+        if (isIface) ifaceList.add(base)
+        for (def extra : (cls.extra_interfaces ?: [])) {
+            ifaceList.add(extra.toString())
+        }
+        String[] ifaces = ifaceList.toArray(new String[0])
+
+        def cw = new ClassWriter(ClassWriter.COMPUTE_MAXS)
+        cw.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, proxy, null, superName, ifaces)
+        cw.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL, '__bloodPtr', 'J', null, null).visitEnd()
+
+        for (def m : (cls.methods ?: [])) {
+            String desc = m.signature.toString()
+            String nativeDesc = '(JJ' + desc.substring(1)
+            def nmv = cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, m.native_name.toString(), nativeDesc, null, null)
+            nmv.visitAnnotation('Ldalvik/annotation/optimization/FastNative;', true).visitEnd()
+            nmv.visitEnd()
+        }
+
+        for (def ctor : (cls.constructors ?: [])) {
+            String cdesc = ctor.signature.toString()
+            def mv = cw.visitMethod(Opcodes.ACC_PUBLIC, '<init>', cdesc, null, null)
+            mv.visitCode()
+            mv.visitVarInsn(Opcodes.ALOAD, 0)
+            int slot = 1
+            for (Type pt : Type.getArgumentTypes(cdesc)) {
+                mv.visitVarInsn(pt.getOpcode(Opcodes.ILOAD), slot)
+                slot += pt.getSize()
+            }
+            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, superName, '<init>', cdesc, false)
+            mv.visitVarInsn(Opcodes.ALOAD, 0)
+            mv.visitLdcInsn(typeId)
+            mv.visitVarInsn(Opcodes.ALOAD, 0)
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, 'com/tns/BloodRuntime', 'registerInstance', '(ILjava/lang/Object;)J', false)
+            mv.visitFieldInsn(Opcodes.PUTFIELD, proxy, '__bloodPtr', 'J')
+            mv.visitInsn(Opcodes.RETURN)
+            mv.visitMaxs(0, 0)
+            mv.visitEnd()
+        }
+
+        for (def m : (cls.methods ?: [])) {
+            String mname = m.name.toString()
+            String desc = m.signature.toString()
+            String nativeDesc = '(JJ' + desc.substring(1)
+            boolean isProt = (m.is_protected ?: false) as boolean
+            int acc = isProt ? Opcodes.ACC_PROTECTED : Opcodes.ACC_PUBLIC
+            def mv = cw.visitMethod(acc, mname, desc, null, null)
+            mv.visitCode()
+            mv.visitVarInsn(Opcodes.ALOAD, 0)
+            mv.visitFieldInsn(Opcodes.GETFIELD, proxy, '__bloodPtr', 'J')
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, 'com/tns/BloodRuntime', 'cachePtr', '()J', false)
+            int slot = 1
+            for (Type pt : Type.getArgumentTypes(desc)) {
+                mv.visitVarInsn(pt.getOpcode(Opcodes.ILOAD), slot)
+                slot += pt.getSize()
+            }
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, proxy, m.native_name.toString(), nativeDesc, false)
+            Type retType = Type.getReturnType(desc)
+            mv.visitInsn(retType.getOpcode(Opcodes.IRETURN))
+            mv.visitMaxs(0, 0)
+            mv.visitEnd()
+        }
+
+        def hmv = cw.visitMethod(Opcodes.ACC_PUBLIC, '__bloodHandle', '()J', null, null)
+        hmv.visitCode()
+        hmv.visitVarInsn(Opcodes.ALOAD, 0)
+        hmv.visitFieldInsn(Opcodes.GETFIELD, proxy, '__bloodPtr', 'J')
+        hmv.visitInsn(Opcodes.LRETURN)
+        hmv.visitMaxs(0, 0)
+        hmv.visitEnd()
+
+        cw.visitEnd()
+        return cw.toByteArray()
+    }
+}
+
 def generateBloodRuntime = tasks.register('generateBloodRuntime', GenerateBloodRuntime) {
     group = 'nativescript-blood'
     description = "Writes com.tns.BloodRuntime, which loads lib${libName}.so."
     libraryName = libName
     outputDir = layout.buildDirectory.dir('generated/ns_runtime')
+}
+
+def compileAsmSbgProxies = tasks.register('compileAsmSbgProxies', CompileAsmSbgProxies) {
+    group = 'nativescript-blood'
+    description = 'Emits JVM bytecode proxies for Kotlin value-class mangled overrides.'
+    dependsOn generateNsBlood
+    sbgDir = genJavaDir
+    outputDir = layout.buildDirectory.dir('generated/ns_sbg_asm')
+}
+
+android.applicationVariants.all { variant ->
+    variant.registerPostJavacGeneratedBytecode(files(compileAsmSbgProxies.flatMap { it.outputDir }))
 }
 
 androidComponents {
@@ -421,6 +547,6 @@ androidComponents {
 
 android.sourceSets.main.java.srcDir(generateBloodRuntime.flatMap { it.outputDir })
 android.sourceSets.main.java.srcDir(genJavaDir)
-tasks.withType(JavaCompile).configureEach { dependsOn generateNsBlood, generateBloodRuntime }
+tasks.withType(JavaCompile).configureEach { dependsOn generateNsBlood, generateBloodRuntime, compileAsmSbgProxies }
 tasks.matching { it.name ==~ /merge\w*JniLibFolders|lintVitalAnalyze\w*|generate\w*LintVital\w*/ }
-        .configureEach { dependsOn bloodBuildAndroid, generateNsBlood, generateBloodRuntime }
+        .configureEach { dependsOn bloodBuildAndroid, generateNsBlood, generateBloodRuntime, compileAsmSbgProxies }

@@ -5,7 +5,7 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_blood_launcher"
         android:roundIcon="@drawable/ic_blood_launcher"
-        android:label="BLOOD"
+        android:label="${appLabel}"
         android:theme="@style/Theme.Blood">
         <activity
             android:name="${mainActivityClass}"

@@ -1,0 +1,872 @@
+namespace compose_lab
+
+// ---------------------------------------------------------------------------
+// Compose Internals & DX Lab (exp/compose-internals · Wave 5)
+//
+// Idiomatic Jetpack Compose in pure Blood:
+//   - Implicit Composer & $changed via Blood's `compose.Ui` service bundle (zero `c` threading!)
+//   - Inline trailing-closure containers (`column` / `row_between` / `box_` / `layout` / `provide_local`)
+//   - Built-in remembered state actions (`compose.inc(state)` — zero click @java.lambda structs!)
+//   - `@java.compose` `.emit()` / `.emit_static()` / `.into_content()` (zero root @java.lambda!)
+//   - Zero-JNI pure-Blood value packers (`compose.color` / `sp` / `offset` / `size_w` / `size_h`)
+//   - Dual-interface ASM Modifier.Node (LayoutModifierNode + DrawModifierNode, @FastNative)
+//   - Standalone Recomposer + AndroidUiDispatcher + AndroidUiFrameClock + Applier<View>
+// ---------------------------------------------------------------------------
+
+pub struct LabMetrics {
+    pub dynamic_renders: i32,
+    pub static_renders: i32,
+    pub naive_renders: i32,
+    pub derived_renders: i32,
+    pub local_reads: i32,
+    pub radial_measures: i32,
+    pub node_creates: i32,
+    pub node_updates: i32,
+    pub node_measures: i32,
+    pub node_draws: i32,
+    pub frame_phase: i32,
+    pub applier_inserts: i32,
+    pub applier_updates: i32,
+    pub first_remember_id: i32,
+    pub remember_same_hits: i32,
+    pub remember_diff_hits: i32,
+    pub last_naive_id: i32,
+    pub naive_new_allocs: i32,
+}
+
+priv const LAB_METRICS_KEY: std.hot.BoxKey<std.sync.Shared<std.sync.Mutex<LabMetrics>>> =
+    std.hot.box_key<std.sync.Shared<std.sync.Mutex<LabMetrics>>>()
+
+pub fn create_lab_metrics() -> u64 {
+    let m = std.sync.Shared.new_mutex(LabMetrics {
+        dynamic_renders: 0i32,
+        static_renders: 0i32,
+        naive_renders: 0i32,
+        derived_renders: 0i32,
+        local_reads: 0i32,
+        radial_measures: 0i32,
+        node_creates: 0i32,
+        node_updates: 0i32,
+        node_measures: 0i32,
+        node_draws: 0i32,
+        frame_phase: 0i32,
+        applier_inserts: 0i32,
+        applier_updates: 0i32,
+        first_remember_id: 0i32,
+        remember_same_hits: 0i32,
+        remember_diff_hits: 0i32,
+        last_naive_id: 0i32,
+        naive_new_allocs: 0i32,
+    })
+    match move std.hot.try_box_new_shared_with_key(move m, LAB_METRICS_KEY) {
+        .Ok(h) => h,
+        .Err(rejected) => {
+            std.sync.Shared.release_mutex(move rejected)
+            0u64
+        }
+    }
+}
+
+priv fn share_metrics(handle: u64) -> Option<std.sync.Shared<std.sync.Mutex<LabMetrics>>> {
+    if handle == 0u64 { return .None }
+    match move std.hot.try_box_lease(handle, LAB_METRICS_KEY) {
+        .Claimed { value } => {
+            let (lease, shared) = move value
+            let cloned = std.sync.Shared.share(shared)
+            std.hot.box_restore(move lease, move shared)
+            .Some(move cloned)
+        }
+        .Busy | .Invalid => .None,
+    }
+}
+
+pub fn record_dynamic_render(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.dynamic_renders += 1i32; m.dynamic_renders }
+}
+
+pub fn record_static_render(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.static_renders += 1i32; m.static_renders }
+}
+
+pub fn record_naive_render(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.naive_renders += 1i32; m.naive_renders }
+}
+
+pub fn record_derived_render(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.derived_renders += 1i32; m.derived_renders }
+}
+
+pub fn record_local_read(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.local_reads += 1i32; m.local_reads }
+}
+
+pub fn record_radial_measure(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.radial_measures += 1i32; m.radial_measures }
+}
+
+pub fn record_node_create(h: u64, phase: i32) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.node_creates += 1i32; m.frame_phase = phase; m.node_creates }
+}
+
+pub fn record_node_update(h: u64, phase: i32) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.node_updates += 1i32; m.frame_phase = phase; m.node_updates }
+}
+
+pub fn record_node_measure(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.node_measures += 1i32; m.frame_phase }
+}
+
+pub fn record_node_draw(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.node_draws += 1i32; m.frame_phase }
+}
+
+pub fn record_applier_insert(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.applier_inserts += 1i32; m.applier_inserts }
+}
+
+pub fn record_applier_update(h: u64) -> i32 {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return 0i32 }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m => m.applier_updates += 1i32; m.applier_updates }
+}
+
+pub fn record_remember_identity(h: u64, id_hash: i32) {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m =>
+        if m.first_remember_id == 0i32 { m.first_remember_id = id_hash }
+        else if m.first_remember_id == id_hash { m.remember_same_hits += 1i32 }
+        else { m.remember_diff_hits += 1i32 }
+    }
+}
+
+pub fn record_naive_identity(h: u64, id_hash: i32) {
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m =>
+        if m.last_naive_id != id_hash {
+            m.naive_new_allocs += 1i32
+            m.last_naive_id = id_hash
+        }
+    }
+}
+
+pub fn snapshot_metrics(h: u64) -> LabMetrics {
+    let empty = LabMetrics {
+        dynamic_renders: 0i32, static_renders: 0i32, naive_renders: 0i32,
+        derived_renders: 0i32, local_reads: 0i32, radial_measures: 0i32,
+        node_creates: 0i32, node_updates: 0i32, node_measures: 0i32,
+        node_draws: 0i32, frame_phase: 0i32, applier_inserts: 0i32,
+        applier_updates: 0i32, first_remember_id: 0i32, remember_same_hits: 0i32,
+        remember_diff_hits: 0i32, last_naive_id: 0i32, naive_new_allocs: 0i32,
+    }
+    let s = match move share_metrics(h) { .Some(v) => v, .None => return empty }
+    defer std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.with_mutex(s) { m =>
+        LabMetrics {
+            dynamic_renders: m.dynamic_renders, static_renders: m.static_renders,
+            naive_renders: m.naive_renders, derived_renders: m.derived_renders,
+            local_reads: m.local_reads, radial_measures: m.radial_measures,
+            node_creates: m.node_creates, node_updates: m.node_updates,
+            node_measures: m.node_measures, node_draws: m.node_draws,
+            frame_phase: m.frame_phase, applier_inserts: m.applier_inserts,
+            applier_updates: m.applier_updates, first_remember_id: m.first_remember_id,
+            remember_same_hits: m.remember_same_hits, remember_diff_hits: m.remember_diff_hits,
+            last_naive_id: m.last_naive_id, naive_new_allocs: m.naive_new_allocs,
+        }
+    }
+}
+
+// Pure zero-JNI Compose color tokens
+priv fn col_bg() -> i64 { compose.color(0xFF090909u32) }
+priv fn col_card() -> i64 { compose.color(0xFF121215u32) }
+priv fn col_blood() -> i64 { compose.color(0xFFDC1F3Au32) }
+priv fn col_blood_soft() -> i64 { compose.color(0xFF280D14u32) }
+priv fn col_ink() -> i64 { compose.color(0xFFF2F2F2u32) }
+priv fn col_muted() -> i64 { compose.color(0xFFA2A2A2u32) }
+priv fn col_rule() -> i64 { compose.color(0xFF2A2A30u32) }
+priv fn col_green() -> i64 { compose.color(0xFF34D399u32) }
+priv fn col_amber() -> i64 { compose.color(0xFFF59E0Bu32) }
+
+// ---------------------------------------------------------------------------
+// Standalone Recomposer + AndroidUiDispatcher + AndroidUiFrameClock boot
+// ---------------------------------------------------------------------------
+
+@java.lambda
+pub struct RunStandaloneRecomposer {
+    pub recomposer: androidx.compose.runtime.Recomposer,
+}
+
+pub fn RunStandaloneRecomposer.call(
+    me: RunStandaloneRecomposer,
+    _scope: kotlinx.coroutines.CoroutineScope,
+    cont: kotlin.coroutines.Continuation,
+) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    me.recomposer.run_recompose_and_apply_changes(cont)?
+}
+
+priv fn boot_standalone_recomposer() -> androidx.compose.runtime.Recomposer needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let ui_ctx = androidx.compose.ui.platform.AndroidUiDispatcher.Companion()?.get_main()?
+    let recomposer = androidx.compose.runtime.Recomposer.new(ui_ctx)?
+    let scope = kotlinx.coroutines.CoroutineScopeKt.coroutine_scope(ui_ctx)?
+    let _ = kotlinx.coroutines.BuildersKt.launch(
+        scope,
+        ui_ctx,
+        kotlinx.coroutines.CoroutineStart.UNDISPATCHED()?,
+        RunStandaloneRecomposer { recomposer }.into_java()?,
+    )?
+    recomposer
+}
+
+@java.lambda
+pub struct DefaultAccent {}
+pub fn DefaultAccent.call(_me: DefaultAccent) -> str { "DEFAULT" }
+
+@java.lambda
+pub struct CalcTier { pub count: androidx.compose.runtime.MutableIntState }
+pub fn CalcTier.call(me: CalcTier) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    me.count.get()? / 2
+}
+
+// ---------------------------------------------------------------------------
+// Activity entry point — ZERO manual GlobalRefs, ZERO root @java.lambda!
+// ---------------------------------------------------------------------------
+
+@java.extend("androidx.activity.ComponentActivity")
+@java.override(on_create: "never")
+pub struct ComposeLabActivity {}
+
+pub fn ComposeLabActivity.default() -> ComposeLabActivity { ComposeLabActivity {} }
+
+pub fn ComposeLabActivity.on_create(
+    _act: ComposeLabActivity,
+    this: androidx.activity.ComponentActivity,
+    state: Option<android.os.Bundle>,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ComposeLabActivity.super_on_create(this, state)?
+
+    let count = compose.int_state(0)?
+    let tier = compose.derived_state(CalcTier { count }.into_java()?)?
+    let accent = compose.static_local(DefaultAccent {}.into_java()?)?
+    let standalone = boot_standalone_recomposer()?
+    let metrics = create_lab_metrics()
+
+    compose.set_content(
+        this,
+        LabRoot { count, tier, accent, activity: this, standalone, metrics }.into_content()?,
+    )?
+}
+
+// ---------------------------------------------------------------------------
+// Root Compose tree — implicit `compose.Ui` service, ZERO `c` parameters!
+// ---------------------------------------------------------------------------
+
+@java.compose
+pub struct LabRoot {
+    pub count: androidx.compose.runtime.MutableIntState,
+    pub tier: androidx.compose.runtime.State,
+    pub accent: androidx.compose.runtime.ProvidableCompositionLocal,
+    pub activity: androidx.activity.ComponentActivity,
+    pub standalone: androidx.compose.runtime.Recomposer,
+    pub metrics: u64,
+}
+
+pub fn LabRoot.render(me: LabRoot) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let scroll = compose.remember_scroll()?
+    let page_mod = compose.fill_max()?
+        .background_color(col_bg())?
+        .system_bars_padding()?
+        .vertical_scroll_default(scroll)?
+        .padding_hv(16.0, 14.0)?
+
+    compose.column(page_mod) {
+        compose.text("COMPOSE INTERNALS LAB  [exp/compose-internals · wave 5]", col_blood(), 12.0)?
+        compose.spacer(6.0)?
+
+        // 1C: DerivedState (count / 2) in its own independent RecomposeScope
+        DerivedTierComp { tier: me.tier, metrics: me.metrics }.emit_static()?
+
+        // Inner recomposing section (reads count + SlotTable angle)
+        LabMainSection {
+            count: me.count,
+            accent: me.accent,
+            activity: me.activity,
+            standalone: me.standalone,
+            metrics: me.metrics,
+        }.emit_static()?
+    }?
+}
+
+@java.compose
+pub struct LabMainSection {
+    pub count: androidx.compose.runtime.MutableIntState,
+    pub accent: androidx.compose.runtime.ProvidableCompositionLocal,
+    pub activity: androidx.activity.ComponentActivity,
+    pub standalone: androidx.compose.runtime.Recomposer,
+    pub metrics: u64,
+}
+
+pub fn LabMainSection.render(me: LabMainSection) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let angle = compose.remember_int(0)?
+    let count_val = me.count.get()?
+    let angle_val = angle.get()?
+    let fill_w = compose.fill_w()?
+
+    // 1. @java.compose + STATIC_MASK + inline provide_local + remembered compose.inc
+    let bump_click = compose.inc(me.count)?
+    record_remember_identity(me.metrics, java.lang.System.identity_hash_code(bump_click.as_object())?)
+
+    let naive_probe = NaiveSiblingContent { label: "NAIVE ($$changed=0)", metrics: me.metrics }.into_java()?
+    record_naive_identity(me.metrics, java.lang.System.identity_hash_code(naive_probe.as_object())?)
+
+    DynamicCounterComp { count: count_val, metrics: me.metrics }.emit()?
+    StaticSiblingComp { title: "STATIC_MASK SIBLING", badge: 42, metrics: me.metrics }.emit_static()?
+
+    let accent_tag = if (angle_val % 2) == 0 { "CRIMSON" } else { "EMERALD" }
+    compose.provide_local(me.accent.provides_str(accent_tag)?) {
+        LocalAccentConsumer { local: me.accent, metrics: me.metrics }.emit_static()?
+    }?
+
+    androidx.compose.material3.SurfaceKt.surface(
+        naive_probe,
+        androidx.compose.material3.SurfaceOpts {
+            modifier: .Some(fill_w),
+            color: .Some(col_card()),
+        },
+        compose.composer(),
+    )?
+
+    compose.spacer(8.0)?
+    compose.row_between(fill_w) {
+        compose.button("BUMP COUNT (+1)", col_blood(), col_ink(), bump_click)?
+        compose.button("ROTATE + UPDATE NODE", col_rule(), col_ink(), compose.inc(angle)?)?
+    }?
+
+    // 2. Inline compose.layout() + ASM MeasurePolicy (@FastNative)
+    compose.spacer(12.0)?
+    compose.text("EXP 2 · INLINE COMPOSE.LAYOUT() + ASM MEASUREPOLICY", col_blood(), 11.0)?
+    compose.spacer(4.0)?
+    let radial_mod = compose.fill_w()?.height(100.0)?
+    let radial_policy = BloodRadialMeasurePolicy { metrics: me.metrics, phase_deg: angle_val.to_f32() * 18.0 }.into_java()?
+    compose.layout(radial_mod, radial_policy) {
+        let labels = ["N0", "N1", "N2", "N3", "N4", "N5"]
+        for i in 0..6u64 {
+            let badge_mod = compose.mod()?
+                .background_rounded(if i == 0u64 { col_blood() } else { col_card() }, 3.0)?
+                .padding_hv(10.0, 5.0)?
+            compose.box_(badge_mod) {
+                compose.text(labels[i].clone(), col_ink(), 11.0)?
+            }?
+        }
+    }?
+
+    // 3. Dual-Interface ASM Modifier.Node (LayoutModifierNode + DrawModifierNode)
+    compose.spacer(12.0)?
+    compose.text("EXP 3 · DUAL-IFACE ASM MODIFIER.NODE (LAYOUT + DRAW)", col_blood(), 11.0)?
+    compose.spacer(4.0)?
+    let frame_elem = BloodFrameElement { metrics: me.metrics, phase: angle_val }.into_java()?
+    let frame_mod = compose.fill_w()?.then(frame_elem.as_modifier())?
+    let pad_x = 34 + (angle_val % 3) * 14
+    compose.box_(frame_mod) {
+        compose.text(
+            "Dual-iface ASM Modifier.Node! count=$count_val  phase=$angle_val  inset=${pad_x}px (LayoutModifierNode + DrawModifierNode)",
+            col_ink(),
+            11.5,
+        )?
+    }?
+
+    // 4. Standalone Recomposer + AndroidUiFrameClock + Applier<View>
+    compose.spacer(12.0)?
+    compose.text("EXP 4 · STANDALONE RECOMPOSER + APPLIER<VIEW>", col_blood(), 11.0)?
+    compose.spacer(4.0)?
+    compose.android_view(
+        MountStandaloneApplierView {
+            count: me.count,
+            activity: me.activity,
+            standalone: me.standalone,
+            metrics: me.metrics,
+        }.remember_ui()?,
+        compose.fill_w()?.height(76.0)?,
+    )?
+
+    compose.spacer(8.0)?
+    let snap = snapshot_metrics(me.metrics)
+    let summary = "dyn=${snap.dynamic_renders} static=${snap.static_renders} derived=${snap.derived_renders} local=${snap.local_reads} naive=${snap.naive_renders} | remSame=${snap.remember_same_hits} remDiff=${snap.remember_diff_hits} | radialMeas=${snap.radial_measures} | nodeCreate=${snap.node_creates} nodeUpd=${snap.node_updates} nodeMeas=${snap.node_measures} nodeDraw=${snap.node_draws} | standaloneIns=${snap.applier_inserts} standaloneUpd=${snap.applier_updates}"
+    let _ = android.util.Log.i("ComposeInternalsLab", summary)?
+    compose.text("TELEMETRY: $summary", col_green(), 10.5)?
+}
+
+// ---------------------------------------------------------------------------
+// EXPERIMENT 1 COMPONENTS: @java.compose + DerivedState + CompositionLocal
+// ---------------------------------------------------------------------------
+
+@java.compose
+pub struct NestedCountLine {
+    pub count: i32,
+    pub renders: i32,
+}
+
+pub fn NestedCountLine.render(me: NestedCountLine) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    compose.text_changed(
+        "EXP 1A · @java.compose DYNAMIC: count=${me.count}  (renders=${me.renders})",
+        col_ink(),
+        12.5,
+        compose.forward(0, 0),
+    )?
+}
+
+@java.compose
+pub struct DynamicCounterComp {
+    pub count: i32,
+    pub metrics: u64,
+}
+
+pub fn DynamicCounterComp.render(me: DynamicCounterComp) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let n = record_dynamic_render(me.metrics)
+    NestedCountLine { count: me.count, renders: n }.emit_changed(compose.forward(0, 0))?
+}
+
+@java.compose
+pub struct StaticSiblingComp {
+    pub title: str,
+    pub badge: i32,
+    pub metrics: u64,
+}
+
+pub fn StaticSiblingComp.render(me: StaticSiblingComp) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let n = record_static_render(me.metrics)
+    compose.text("EXP 1B · ${me.title} #${me.badge}  (renders=$n — MUST STAY 1!)", col_green(), 12.5)?
+}
+
+@java.compose
+pub struct DerivedTierComp {
+    pub tier: androidx.compose.runtime.State,
+    pub metrics: u64,
+}
+
+pub fn DerivedTierComp.render(me: DerivedTierComp) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let n = record_derived_render(me.metrics)
+    let tier_val = me.tier.get_i32()?
+    compose.text("EXP 1C · DERIVED_STATE (count/2): tier=$tier_val  (renders=$n — skips odd counts!)", col_amber(), 12.0)?
+}
+
+@java.compose
+pub struct LocalAccentConsumer {
+    pub local: androidx.compose.runtime.ProvidableCompositionLocal,
+    pub metrics: u64,
+}
+
+pub fn LocalAccentConsumer.render(me: LocalAccentConsumer) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let n = record_local_read(me.metrics)
+    let tag = compose.local_str(me.local)?
+    let col = if tag == "EMERALD" { col_green() } else { col_blood() }
+    compose.text("EXP 1D · COMPOSITIONLOCAL.CURRENT: $tag  (reads=$n — zero prop drilling!)", col, 12.0)?
+}
+
+@java.lambda
+pub struct NaiveSiblingContent {
+    pub label: str,
+    pub metrics: u64,
+}
+
+pub fn NaiveSiblingContent.call(
+    me: NaiveSiblingContent,
+    _c: androidx.compose.runtime.Composer,
+) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let n = record_naive_render(me.metrics)
+    compose.text("EXP 1E · ${me.label}  (renders=$n — unskipped)", col_muted(), 11.5)?
+}
+
+// ---------------------------------------------------------------------------
+// EXPERIMENT 2: ASM-Proxied MeasurePolicy (@FastNative, zero raw JNI sigs!)
+// ---------------------------------------------------------------------------
+
+priv fn cos_approx(deg: f32) -> f32 {
+    let x = deg
+    while x > 180.0f32 { x = x - 360.0f32 }
+    while x < -180.0f32 { x = x + 360.0f32 }
+    let rad = x * 0.017453292f32
+    let r2 = rad * rad
+    1.0f32 - r2 * 0.5f32 + (r2 * r2) * 0.041666668f32 - (r2 * r2 * r2) * 0.001388889f32
+}
+
+priv fn sin_approx(deg: f32) -> f32 { cos_approx(deg - 90.0f32) }
+
+@java.extend("androidx.compose.ui.layout.MeasurePolicy")
+@java.override(measure: "never")
+pub struct BloodRadialMeasurePolicy {
+    pub metrics: u64,
+    pub phase_deg: f32,
+}
+
+pub fn BloodRadialMeasurePolicy.measure(
+    me: BloodRadialMeasurePolicy,
+    scope: androidx.compose.ui.layout.MeasureScope,
+    measurables: java.util.List,
+    constraints: i64,
+) -> androidx.compose.ui.layout.MeasureResult needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = record_radial_measure(me.metrics)
+    let max_w = androidx.compose.ui.unit.Constraints.get_max_width(constraints)?
+    let box_w = if max_w > 0i32 && max_w < 10000i32 { max_w } else { 640i32 }
+    let box_h = 220i32
+    let child_c = androidx.compose.ui.unit.ConstraintsKt.constraints(0i32, box_w, 0i32, box_h)?
+
+    let count = measurables.size()?
+    let placeables: Vec<ns.android.runtime.GlobalRef> = []
+    let i = 0i32
+    while i < count {
+        let m = androidx.compose.ui.layout.Measurable.from_raw(measurables.get(i)?.raw)
+        let p = m.measure(child_c)?
+        placeables.push(ns.android.runtime.Jni.new_global_ref(p.as_raw())?)
+        i += 1i32
+    }
+    let placer = RadialPlaceBlock {
+        placeables: move placeables,
+        box_w,
+        box_h,
+        phase_deg: me.phase_deg,
+    }.into_java()?
+    scope.layout_simple(box_w, box_h, placer)?
+}
+
+@java.lambda
+pub struct RadialPlaceBlock {
+    pub placeables: Vec<ns.android.runtime.GlobalRef>,
+    pub box_w: i32,
+    pub box_h: i32,
+    pub phase_deg: f32,
+}
+
+pub fn RadialPlaceBlock.on_release(me: RadialPlaceBlock) needs { ns.android.runtime.Jni } {
+    for g in me.placeables { ns.android.runtime.Jni.delete_global_ref(g) }
+}
+
+pub fn RadialPlaceBlock.call(
+    me: RadialPlaceBlock,
+    ps: androidx.compose.ui.layout.Placeable_PlacementScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let n = me.placeables.len()
+    if n == 0u64 { return }
+    let cx = me.box_w.to_f32() * 0.5f32
+    let cy = me.box_h.to_f32() * 0.5f32
+    let rx = me.box_w.to_f32() * 0.34f32
+    let ry = me.box_h.to_f32() * 0.34f32
+    for idx in 0..n {
+        let p = androidx.compose.ui.layout.Placeable.from_raw(me.placeables[idx].raw)
+        let pw = p.get_width()?
+        let ph = p.get_height()?
+        let deg = me.phase_deg + (idx.to_f32() * 360.0f32 / n.to_f32())
+        let x = (cx + cos_approx(deg) * rx - pw.to_f32() * 0.5f32).to_i32()
+        let y = (cy + sin_approx(deg) * ry - ph.to_f32() * 0.5f32).to_i32()
+        ps.place(p, x, y, 0.0f32)?
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EXPERIMENT 3: Dual-Interface ASM Modifier.Node (Layout + Draw, @FastNative)
+// ZERO raw JNI descriptors, ZERO manual GlobalRefs, ZERO DrawScope setup!
+// ---------------------------------------------------------------------------
+
+@java.lambda
+pub struct FramePlaceBlock {
+    pub child: androidx.compose.ui.layout.Placeable,
+    pub pad_x: i32,
+    pub pad_y: i32,
+}
+
+pub fn FramePlaceBlock.call(
+    me: FramePlaceBlock,
+    ps: androidx.compose.ui.layout.Placeable_PlacementScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ps.place_relative(me.child, me.pad_x, me.pad_y, 0.0f32)?
+}
+
+@java.extend("androidx.compose.ui.Modifier$$Node")
+@java.implements("androidx.compose.ui.node.LayoutModifierNode, androidx.compose.ui.node.DrawModifierNode")
+@java.override(measure: "never", draw: "never")
+pub struct BloodFrameNode {
+    pub metrics: u64,
+}
+
+pub fn BloodFrameNode.measure(
+    me: BloodFrameNode,
+    scope: androidx.compose.ui.layout.MeasureScope,
+    measurable: androidx.compose.ui.layout.Measurable,
+    constraints: i64,
+) -> androidx.compose.ui.layout.MeasureResult needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let phase = record_node_measure(me.metrics)
+    let pad_x = 34i32 + (phase % 3i32) * 14i32
+    let pad_y = 24i32 + (phase % 3i32) * 8i32
+    let inner_c = androidx.compose.ui.unit.ConstraintsKt.offset(constraints, -(pad_x * 2i32), -(pad_y * 2i32))?
+    let child = measurable.measure(inner_c)?
+    let out_w = androidx.compose.ui.unit.ConstraintsKt.constrain_width(constraints, child.get_width()? + pad_x * 2i32)?
+    let out_h = androidx.compose.ui.unit.ConstraintsKt.constrain_height(constraints, child.get_height()? + pad_y * 2i32)?
+    let placer = FramePlaceBlock { child, pad_x, pad_y }.into_java()?
+    scope.layout_simple(out_w, out_h, placer)?
+}
+
+pub fn BloodFrameNode.draw(
+    me: BloodFrameNode,
+    cds: androidx.compose.ui.graphics.drawscope.ContentDrawScope,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let phase = record_node_draw(me.metrics)
+    let ds = cds.as_draw_scope()
+    let sz = ds.get_size()?
+    let w = compose.size_w(sz)
+    let h = compose.size_h(sz)
+
+    ds.rect(if (phase % 2i32) == 0i32 { col_card() } else { col_blood_soft() }, compose.offset(0.0f32, 0.0f32), sz)?
+    cds.draw_content()?
+
+    let c = 18.0f32 + (phase % 4i32).to_f32() * 6.0f32
+    let col = if (phase % 2i32) == 0i32 { col_blood() } else { col_green() }
+    ds.line(col, compose.offset(0.0f32, 0.0f32), compose.offset(c, 0.0f32), 3.0f32)?
+    ds.line(col, compose.offset(0.0f32, 0.0f32), compose.offset(0.0f32, c), 3.0f32)?
+    ds.line(col, compose.offset(w - c, 0.0f32), compose.offset(w, 0.0f32), 3.0f32)?
+    ds.line(col, compose.offset(w, 0.0f32), compose.offset(w, c), 3.0f32)?
+    ds.line(col, compose.offset(0.0f32, h), compose.offset(c, h), 3.0f32)?
+    ds.line(col, compose.offset(0.0f32, h - c), compose.offset(0.0f32, h), 3.0f32)?
+    ds.line(col, compose.offset(w - c, h), compose.offset(w, h), 3.0f32)?
+    ds.line(col, compose.offset(w, h - c), compose.offset(w, h), 3.0f32)?
+}
+
+@java.extend("androidx.compose.ui.node.ModifierNodeElement")
+@java.override(create: "never", update: "never", hash_code: "never", equals: "never")
+pub struct BloodFrameElement {
+    pub metrics: u64,
+    pub phase: i32,
+}
+
+pub fn BloodFrameElement.create(
+    me: BloodFrameElement,
+) -> androidx.compose.ui.Modifier_Node needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = record_node_create(me.metrics, me.phase)
+    BloodFrameNode { metrics: me.metrics }.into_java()?
+}
+
+pub fn BloodFrameElement.update(
+    me: BloodFrameElement,
+    node: androidx.compose.ui.Modifier_Node,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = record_node_update(me.metrics, me.phase)
+    androidx.compose.ui.node.LayoutModifierNodeKt.invalidate_measurement(
+        androidx.compose.ui.node.LayoutModifierNode.from_raw(node.raw),
+    )?
+    androidx.compose.ui.node.DrawModifierNodeKt.invalidate_draw(
+        androidx.compose.ui.node.DrawModifierNode.from_raw(node.raw),
+    )?
+}
+
+pub fn BloodFrameElement.hash_code(me: BloodFrameElement) -> i32 {
+    0x424C4400i32 + me.phase
+}
+
+pub fn BloodFrameElement.equals(
+    me: BloodFrameElement,
+    other: Option<ns.android.runtime.JavaObject>,
+) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    match other {
+        .None => false,
+        .Some(o) => {
+            let oh = ns.android.runtime.Jni.call_i32(
+                ns.android.runtime.UNSLOTTED,
+                ns.android.runtime.UNSLOTTED,
+                "java/lang/Object",
+                o.raw,
+                "hashCode",
+                "()I",
+                [],
+            )?
+            oh == (0x424C4400i32 + me.phase)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EXPERIMENT 4: Standalone Recomposer + AndroidUiFrameClock + Applier<View>
+// ---------------------------------------------------------------------------
+
+@java.extend("androidx.compose.runtime.Applier")
+@java.override(
+    get_current: "never",
+    down: "never",
+    up: "never",
+    insert_top_down: "never",
+    insert_bottom_up: "never",
+    remove: "never",
+    move_nodes: "move|never",
+    clear: "never",
+)
+pub struct AndroidViewApplier {
+    pub stack: Vec<ns.android.runtime.GlobalRef>,
+    pub metrics: u64,
+}
+
+pub fn AndroidViewApplier.on_release(me: AndroidViewApplier) needs { ns.android.runtime.Jni } {
+    for g in me.stack { ns.android.runtime.Jni.delete_global_ref(g) }
+}
+
+pub fn AndroidViewApplier.get_current(me: AndroidViewApplier) -> ns.android.runtime.JavaObject {
+    let n = me.stack.len()
+    if n == 0u64 { ns.android.runtime.JavaObject.from_raw(0u64) }
+    else { ns.android.runtime.JavaObject.from_raw(me.stack[n - 1u64].raw) }
+}
+
+pub fn AndroidViewApplier.down(
+    mut me: AndroidViewApplier,
+    node: ns.android.runtime.JavaObject,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    me.stack.push(ns.android.runtime.Jni.new_global_ref(node.raw)?)
+}
+
+pub fn AndroidViewApplier.up(mut me: AndroidViewApplier) needs { ns.android.runtime.Jni } {
+    if me.stack.len() > 1u64 {
+        try { ns.android.runtime.Jni.delete_global_ref(me.stack.pop()?) } catch { std.NotFound => () }
+    }
+}
+
+pub fn AndroidViewApplier.insert_top_down(_me: AndroidViewApplier, _i: i32, _v: ns.android.runtime.JavaObject) {}
+
+pub fn AndroidViewApplier.insert_bottom_up(
+    me: AndroidViewApplier,
+    index: i32,
+    instance: ns.android.runtime.JavaObject,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let n = me.stack.len()
+    if n == 0u64 { return }
+    let parent = android.view_.ViewGroup.from_raw(me.stack[n - 1u64].raw)
+    parent.add_view_view_int(android.view_.View.from_raw(instance.raw), index)?
+    let _ = record_applier_insert(me.metrics)
+}
+
+pub fn AndroidViewApplier.remove(me: AndroidViewApplier, index: i32, count: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let n = me.stack.len()
+    if n == 0u64 { return }
+    android.view_.ViewGroup.from_raw(me.stack[n - 1u64].raw).remove_views(index, count)?
+}
+
+pub fn AndroidViewApplier.move_nodes(_me: AndroidViewApplier, _from: i32, _to: i32, _count: i32) {}
+
+pub fn AndroidViewApplier.clear(mut me: AndroidViewApplier) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    while me.stack.len() > 1u64 {
+        try { ns.android.runtime.Jni.delete_global_ref(me.stack.pop()?) } catch { std.NotFound => break }
+    }
+    if me.stack.len() == 1u64 {
+        android.view_.ViewGroup.from_raw(me.stack[0u64].raw).remove_all_views()?
+    }
+}
+
+@java.lambda
+pub struct MountStandaloneApplierView {
+    pub count: androidx.compose.runtime.MutableIntState,
+    pub activity: androidx.activity.ComponentActivity,
+    pub standalone: androidx.compose.runtime.Recomposer,
+    pub metrics: u64,
+}
+
+pub fn MountStandaloneApplierView.call(
+    me: MountStandaloneApplierView,
+    ctx: android.content.Context,
+) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let root_ll = android.widget.LinearLayout.new(ctx)?
+    root_ll.set_orientation(android.widget.LinearLayout.VERTICAL()?)?
+    root_ll.set_background_color(0xFF141418u32.to_i32())?
+    root_ll.set_padding(28i32, 18i32, 28i32, 18i32)?
+
+    let applier = AndroidViewApplier {
+        stack: [ns.android.runtime.Jni.new_global_ref(root_ll.as_raw())?],
+        metrics: me.metrics,
+    }.into_java()?
+    let comp = androidx.compose.runtime.CompositionKt.composition(applier, me.standalone.as_composition_context())?
+    comp.set_content(NativeViewNodeComp {
+        count: me.count,
+        activity: me.activity,
+        metrics: me.metrics,
+    }.into_content()?)?
+    root_ll.as_view()
+}
+
+@java.lambda
+pub struct CreateNativeTextView { pub activity: androidx.activity.ComponentActivity }
+pub fn CreateNativeTextView.call(me: CreateNativeTextView) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let tv = android.widget.TextView.new(me.activity.as_context())?
+    tv.set_text_color(0xFFF2F2F2u32.to_i32())?
+    tv.set_text_size(12.0)?
+    tv.as_object()
+}
+
+@java.lambda
+pub struct ApplyNativeText { pub metrics: u64 }
+pub fn ApplyNativeText.call(
+    me: ApplyNativeText,
+    node: ns.android.runtime.JavaObject,
+    text: str,
+) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    android.widget.TextView.from_raw(node.raw).set_text(text)?
+    let _ = record_applier_update(me.metrics)
+}
+
+@java.compose
+pub struct NativeViewNodeComp {
+    pub count: androidx.compose.runtime.MutableIntState,
+    pub activity: androidx.activity.ComponentActivity,
+    pub metrics: u64,
+}
+
+pub fn NativeViewNodeComp.render(me: NativeViewNodeComp) needs { compose.Ui } fails { ns.android.runtime.JavaError } {
+    let c = compose.composer()
+    let n = me.count.get()?
+    let jmsg = ns.android.runtime.Jni.new_string("Standalone Recomposer + AndroidUiFrameClock -> Applier<View> -> TextView! count=$n")?
+    defer ns.android.runtime.Jni.delete_local_ref(jmsg)
+
+    c.start_node()?
+    if c.get_inserting()? {
+        c.create_node(CreateNativeTextView { activity: me.activity }.into_java()?)?
+    } else {
+        c.use_node()?
+    }
+    c.apply(ns.android.runtime.JavaObject.from_raw(jmsg), ApplyNativeText { metrics: me.metrics }.remember_ui()?)?
+    c.end_node()?
+}
+
+test "lab metrics track skippability, derived state, locals, and dual-iface Modifier.Node" {
+    let h = create_lab_metrics()
+    assert record_dynamic_render(h) == 1i32
+    assert record_static_render(h) == 1i32
+    assert record_derived_render(h) == 1i32
+    assert record_local_read(h) == 1i32
+    assert record_node_create(h, 0i32) == 1i32
+    assert record_node_update(h, 1i32) == 1i32
+    assert record_node_measure(h) == 1i32
+    assert record_node_draw(h) == 1i32
+    let snap = snapshot_metrics(h)
+    assert snap.derived_renders == 1i32
+    assert snap.local_reads == 1i32
+    assert snap.node_creates == 1i32
+    assert snap.node_updates == 1i32
+    assert snap.node_measures == 1i32
+    assert snap.node_draws == 1i32
+    assert snap.frame_phase == 1i32
+}

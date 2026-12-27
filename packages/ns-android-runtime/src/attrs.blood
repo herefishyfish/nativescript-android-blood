@@ -3,6 +3,11 @@ namespace java
 /// Marks a Blood struct as subclassing a Java class or implementing a Java interface.
 pub trait extend {}
 
+/// Declares additional Java interfaces implemented by a `@java.extend` subclass
+/// (for example `@java.extend("androidx.compose.ui.Modifier$Node")` with
+/// `@java.implements("androidx.compose.ui.node.DrawModifierNode")`).
+pub trait implements {}
+
 /// Declares the companion methods on a `@java.extend` struct that override Java methods.
 pub trait override {}
 
@@ -11,3 +16,9 @@ pub trait override {}
 /// `$changed` int when the last parameter is `Composer`), unboxes arguments, and
 /// returns `kotlin.Unit.INSTANCE` for void `.call` methods.
 pub trait lambda {}
+
+/// Marks a Blood struct with a `.render(me, composer[, changed])` companion method as a
+/// restartable, skippable Jetpack Compose component. Bindgen lowers it to the Compose 1.7
+/// compiler ABI (`startRestartGroup`, 3-bit `$changed` bitmask skipping, `skipToGroupEnd`,
+/// `try_end_restart_group`, and a zero-clone `NsRestart` `ScopeUpdateScope` callback).
+pub trait compose {}

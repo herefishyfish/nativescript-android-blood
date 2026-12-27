@@ -44,13 +44,57 @@ pub fn KotlinAliasFact.clone_fact(f: KotlinAliasFact) -> KotlinAliasFact {
     }
 }
 
+@derive(Copy, Eq, Show)
+pub enum ComposeStability {
+    Immutable,
+    Stable,
+    Inferred { parameters: i32 },
+}
+
+pub fn ComposeStability.is_stable(s: ComposeStability) -> bool {
+    match s {
+        .Immutable | .Stable => true,
+        .Inferred { parameters } => parameters == 0i32,
+    }
+}
+
 pub struct ComposeClassFacts {
     pub composables: Map<str, ComposeFnFact>,
     pub aliases: Map<str, KotlinAliasFact>,
+    pub stability: Option<ComposeStability>,
+}
+
+pub struct ModifierExtFact {
+    pub owner_jni: str,
+    pub jvm_name: str,
+    pub jvm_desc: str,
+    pub kotlin_name: str,
+    pub param_names: Vec<str>,
+}
+
+pub fn ModifierExtFact.clone_fact(f: ModifierExtFact) -> ModifierExtFact {
+    ModifierExtFact {
+        owner_jni: f.owner_jni.clone(),
+        jvm_name: f.jvm_name.clone(),
+        jvm_desc: f.jvm_desc.clone(),
+        kotlin_name: f.kotlin_name.clone(),
+        param_names: f.param_names.clone(),
+    }
 }
 
 pub struct ComposeFacts {
     pub classes: Map<str, ComposeClassFacts>,
+    pub modifier_extensions: Vec<ModifierExtFact>,
+}
+
+priv fn parse_compose_i32(s: view str) -> i32 fails { MetadataError } {
+    try {
+        std.num.parse_i32(s.to_owned())?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            fail MetadataError.Malformed { message: "bad signed integer in nsComposeFacts.tsv" }
+        }
+    }
 }
 
 priv fn parse_compose_u64(s: view str) -> u64 fails { MetadataError } {
@@ -106,6 +150,7 @@ priv fn compose_member_key(jvm_name: str, jvm_desc: str) -> str {
 
 pub fn ComposeFacts.parse(text: str) -> ComposeFacts fails { MetadataError } {
     let classes: Map<str, ComposeClassFacts> = Map.new()
+    let modifier_extensions: Vec<ModifierExtFact> = []
     let n = text.len()
     let at = 0u64
     while at < n {
@@ -152,6 +197,7 @@ pub fn ComposeFacts.parse(text: str) -> ComposeFacts fails { MetadataError } {
                 classes.insert(move owner, ComposeClassFacts {
                     composables,
                     aliases: Map.new(),
+                    stability: .None,
                 })
             }
         } else if (fields.len() == 6 || fields.len() == 7) && fields[0] == "KA" {
@@ -182,13 +228,62 @@ pub fn ComposeFacts.parse(text: str) -> ComposeFacts fails { MetadataError } {
                 classes.insert(move owner, ComposeClassFacts {
                     composables: Map.new(),
                     aliases,
+                    stability: .None,
                 })
             }
+        } else if fields.len() == 4 && fields[0] == "CS" {
+            let owner = fields[1].to_owned()
+            let stab: ComposeStability = if fields[2] == "IMMUTABLE" {
+                ComposeStability.Immutable
+            } else if fields[2] == "STABLE" {
+                ComposeStability.Stable
+            } else if fields[2] == "INFERRED" {
+                ComposeStability.Inferred { parameters: parse_compose_i32(fields[3])? }
+            } else {
+                fail MetadataError.Malformed { message: "bad stability kind in nsComposeFacts.tsv" }
+            }
+            if classes.remove(owner) is .Some(entry) {
+                classes.insert(move owner, ComposeClassFacts {
+                    composables: entry.composables,
+                    aliases: entry.aliases,
+                    stability: .Some(stab),
+                })
+            } else {
+                classes.insert(move owner, ComposeClassFacts {
+                    composables: Map.new(),
+                    aliases: Map.new(),
+                    stability: .Some(stab),
+                })
+            }
+        } else if (fields.len() == 5 || fields.len() == 6) && fields[0] == "KE" {
+            let owner_jni = fields[1].to_owned()
+            let jvm_name = fields[2].to_owned()
+            let jvm_desc = fields[3].to_owned()
+            let kotlin_name = fields[4].to_owned()
+            let param_names = if fields.len() == 6 {
+                split_compose_csv(fields[5])
+            } else {
+                []
+            }
+            modifier_extensions.push(ModifierExtFact {
+                owner_jni,
+                jvm_name,
+                jvm_desc,
+                kotlin_name,
+                param_names,
+            })
         } else {
             fail MetadataError.Malformed { message: "bad line in nsComposeFacts.tsv" }
         }
     }
-    ComposeFacts { classes }
+    ComposeFacts { classes, modifier_extensions }
+}
+
+pub fn ComposeFacts.class_stability(f: ComposeFacts, class_jni: str) -> Option<ComposeStability> {
+    match f.classes.get_view_str(class_jni) {
+        .Some(entry) => entry.stability,
+        .None => .None,
+    }
 }
 
 pub fn ComposeFacts.compose_fn(f: ComposeFacts, class_jni: str, jvm_name: str, jvm_desc: str) -> Option<ComposeFnFact> {

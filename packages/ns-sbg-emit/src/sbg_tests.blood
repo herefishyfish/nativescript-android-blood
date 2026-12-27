@@ -21,6 +21,7 @@ priv fn make_class(type_id: i32, blood_type: str, base: str, constructors: Vec<s
         blood_type: blood_type.clone()
         base: base.clone()
         is_interface: false
+        extra_interfaces: []
         proxy: proxy_name(base, blood_type)
         constructors: move ctors
         methods: move methods
@@ -53,10 +54,34 @@ priv fn listener_fixture() -> ExtendedClass {
         blood_type: "CountTaps"
         base: "android/view/View$$OnClickListener"
         is_interface: true
+        extra_interfaces: []
         proxy: proxy_name("android/view/View$$OnClickListener", "CountTaps")
         constructors: [Constructor { signature: "()V" }]
         methods: [on_click]
     }
+}
+
+test "subclass with extra_interfaces emits extends and implements" {
+    let draw = OverriddenMethod {
+        name: "draw"
+        signature: "(Landroidx/compose/ui/graphics/drawscope/ContentDrawScope;)V"
+        native_name: "n0"
+        is_protected: false
+        is_abstract: true
+        call_super: .Never
+    }
+    let cls = ExtendedClass {
+        type_id: 2
+        blood_type: "BloodReticleNode"
+        base: "androidx/compose/ui/Modifier$$Node"
+        is_interface: false
+        extra_interfaces: ["androidx/compose/ui/node/DrawModifierNode"]
+        proxy: proxy_name("androidx/compose/ui/Modifier$$Node", "BloodReticleNode")
+        constructors: [Constructor { signature: "()V" }]
+        methods: [draw]
+    }
+    let src = java_proxy(cls)?
+    assert src.contains("public class Modifier_Node_BloodReticleNode extends androidx.compose.ui.Modifier.Node implements androidx.compose.ui.node.DrawModifierNode {")
 }
 
 test "activity subclass emits extends, super guard, registerInstance, and handle without finalize" {

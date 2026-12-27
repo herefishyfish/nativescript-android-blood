@@ -138,6 +138,20 @@ priv fn add_class(mut classes: Map<str, BindingEntry>, m: ns.android.metadata.Me
             classes.insert(move name, BindingEntry { class_id: cid, full })
         }
     }
+    let iface_full = full && m.class_is_interface(class_id)
+    for sup_id in m.class_supertypes(class_id) {
+        let sup_name = m.class_jni_name(sup_id)
+        if is_built_in(sup_name) {
+            continue
+        }
+        if classes.get_view(sup_name) is .Some(existing) {
+            if iface_full && !existing.full {
+                classes.insert(move sup_name, BindingEntry { class_id: sup_id, full: true })
+            }
+        } else {
+            classes.insert(move sup_name, BindingEntry { class_id: sup_id, full: iface_full })
+        }
+    }
 }
 
 priv fn add_type_refs(mut classes: Map<str, BindingEntry>, m: ns.android.metadata.Metadata, ty: ns.android.metadata.JType) {
@@ -200,6 +214,224 @@ priv fn add_source_classes(mut classes: Map<str, BindingEntry>, m: ns.android.me
     for ext in src.extended {
         if m.find_class(ext.base_java) is .Some(cid) {
             add_class(mut classes, m, cid, true)
+        }
+        for iface in ext.extra_interfaces {
+            if m.find_class(iface) is .Some(icid) {
+                add_class(mut classes, m, icid, true)
+            }
+        }
+        for ov in ext.overrides {
+            for p in ov.params {
+                if index.get_view(p.type_str) is .Some(pcid) {
+                    add_class(mut classes, m, pcid, true)
+                }
+            }
+            if !ov.ret_type.is_empty() {
+                if index.get_view(ov.ret_type) is .Some(rcid) {
+                    add_class(mut classes, m, rcid, true)
+                }
+            }
+        }
+    }
+    if is_bound_class(classes, "androidx/compose/ui/Modifier") {
+        for ke in m.modifier_extensions() {
+            let base = clamp_ident(method_name(ke.kotlin_name), 100u64)
+            if src.mentions_method_family(base) {
+                if m.find_class(ke.owner_jni) is .Some(ocid) {
+                    add_class(mut classes, m, ocid, true)
+                }
+            }
+        }
+        if src.mentions("padding_hv") {
+            if m.find_class("androidx/compose/foundation/layout/PaddingKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if src.mentions("vertical_scroll_default") {
+            if m.find_class("androidx/compose/foundation/ScrollKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+            if m.find_class("androidx/compose/foundation/ScrollState") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+    }
+    let uses_compose_prelude = !src.compose_components.is_empty() || (for dp in src.dotted_paths {
+        if dp.starts_with("compose.") { break true }
+    } else {
+        false
+    })
+    if uses_compose_prelude {
+        let need_layout = src.mentions("layout") || src.mentions("column") || src.mentions("column_spaced") ||
+            src.mentions("row") || src.mentions("row_between") || src.mentions("row_spaced") ||
+            src.mentions("box_") || src.mentions("box_centered") || src.mentions("card") ||
+            src.mentions("button") || src.mentions("divider")
+        if m.find_class("androidx/compose/runtime/Composer") is .Some(cid) {
+            add_class(mut classes, m, cid, true)
+        }
+        if m.find_class("androidx/compose/runtime/Composer$$Companion") is .Some(cid) {
+            add_class(mut classes, m, cid, true)
+        }
+        if src.mentions("modifier") || src.mentions("mod") || src.mentions("fill_w") || src.mentions("fill_max") ||
+           need_layout || src.mentions("spacer") || src.mentions("spacer_h") || src.mentions("spacer_w") ||
+           src.mentions("text_mod") || src.mentions("android_view") {
+            if m.find_class("androidx/compose/ui/Modifier") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+            if m.find_class("androidx/compose/ui/Modifier$$Companion") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if need_layout {
+            let layout_deps = [
+                "androidx/compose/ui/Modifier",
+                "androidx/compose/ui/layout/MeasurePolicy",
+                "androidx/compose/ui/ComposedModifierKt",
+                "androidx/compose/runtime/CompositionLocalMap",
+                "kotlin/jvm/functions/Function0",
+                "kotlin/jvm/functions/Function2",
+            ]
+            for dep in layout_deps {
+                if m.find_class(dep) is .Some(dcid) {
+                    add_class(mut classes, m, dcid, true)
+                }
+            }
+        }
+        if src.mentions("text") || src.mentions("text_changed") || src.mentions("text_mod") || src.mentions("button") {
+            if m.find_class("androidx/compose/material3/TextKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if src.mentions("spacer") || src.mentions("spacer_h") || src.mentions("spacer_w") {
+            if m.find_class("androidx/compose/foundation/layout/SpacerKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if src.mentions("provide_local") {
+            if m.find_class("androidx/compose/runtime/ProvidedValue") is .Some(dcid) {
+                add_class(mut classes, m, dcid, true)
+            }
+        }
+        if src.mentions("remember_scroll") {
+            if m.find_class("androidx/compose/foundation/ScrollKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+            if m.find_class("androidx/compose/foundation/ScrollState") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if src.mentions("int_state") || src.mentions("remember_int") ||
+           src.mentions("inc") || src.mentions("dec") || src.mentions("add_int") ||
+           src.mentions("set_int") || src.mentions("toggle_int") {
+            if m.find_class("androidx/compose/runtime/SnapshotIntStateKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+            if m.find_class("androidx/compose/runtime/MutableIntState") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if src.mentions("float_state") || src.mentions("remember_float") {
+            if m.find_class("androidx/compose/runtime/SnapshotFloatStateKt") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+            if m.find_class("androidx/compose/runtime/MutableFloatState") is .Some(cid) {
+                add_class(mut classes, m, cid, true)
+            }
+        }
+        if src.mentions("derived_state") || src.mentions("remember_derived") {
+            let d_deps = [
+                "androidx/compose/runtime/SnapshotStateKt",
+                "androidx/compose/runtime/State",
+                "kotlin/jvm/functions/Function0",
+            ]
+            for dep in d_deps {
+                if m.find_class(dep) is .Some(dcid) {
+                    add_class(mut classes, m, dcid, true)
+                }
+            }
+        }
+        if src.mentions("static_local") || src.mentions("local") || src.mentions("local_str") || src.mentions("local_i32") {
+            let l_deps = [
+                "androidx/compose/runtime/CompositionLocalKt",
+                "androidx/compose/runtime/ProvidableCompositionLocal",
+                "androidx/compose/runtime/CompositionLocal",
+                "kotlin/jvm/functions/Function0",
+            ]
+            for dep in l_deps {
+                if m.find_class(dep) is .Some(dcid) {
+                    add_class(mut classes, m, dcid, true)
+                }
+            }
+        }
+        if src.mentions("set_content") {
+            let sc_deps = [
+                "androidx/activity/compose/ComponentActivityKt",
+                "androidx/activity/ComponentActivity",
+                "androidx/compose/runtime/CompositionContext",
+                "kotlin/jvm/functions/Function2",
+            ]
+            for dep in sc_deps {
+                if m.find_class(dep) is .Some(dcid) {
+                    add_class(mut classes, m, dcid, true)
+                }
+            }
+        }
+        if src.mentions("android_view") {
+            let av_deps = [
+                "androidx/compose/ui/viewinterop/AndroidView_androidKt",
+                "kotlin/jvm/functions/Function1",
+            ]
+            for dep in av_deps {
+                if m.find_class(dep) is .Some(dcid) {
+                    add_class(mut classes, m, dcid, true)
+                }
+            }
+        }
+    }
+    if is_bound_class(classes, "androidx/compose/runtime/Composer") {
+        let need_comp = src.mentions("remember_slot") ||
+            src.mentions("remember_slot_i32") ||
+            src.mentions("remember_slot_obj") ||
+            src.mentions("remember_int_state") ||
+            src.mentions("remember_float_state") ||
+            src.mentions("remember_derived_state")
+        if need_comp {
+            if m.find_class("androidx/compose/runtime/Composer$$Companion") is .Some(ccid) {
+                add_class(mut classes, m, ccid, true)
+            }
+        }
+        if src.mentions("remember_int_state") {
+            if m.find_class("androidx/compose/runtime/MutableIntState") is .Some(mcid) {
+                add_class(mut classes, m, mcid, true)
+            }
+        }
+        if src.mentions("remember_float_state") {
+            if m.find_class("androidx/compose/runtime/MutableFloatState") is .Some(mcid) {
+                add_class(mut classes, m, mcid, true)
+            }
+        }
+        if src.mentions("remember_derived_state") {
+            if m.find_class("androidx/compose/runtime/State") is .Some(scid) {
+                add_class(mut classes, m, scid, true)
+            }
+            if m.find_class("kotlin/jvm/functions/Function0") is .Some(fcid) {
+                add_class(mut classes, m, fcid, true)
+            }
+        }
+        if src.mentions("start_layout_node") {
+            let layout_deps = [
+                "androidx/compose/ui/Modifier",
+                "androidx/compose/ui/layout/MeasurePolicy",
+                "androidx/compose/ui/ComposedModifierKt",
+                "androidx/compose/runtime/CompositionLocalMap",
+                "kotlin/jvm/functions/Function0",
+                "kotlin/jvm/functions/Function2",
+            ]
+            for dep in layout_deps {
+                if m.find_class(dep) is .Some(dcid) {
+                    add_class(mut classes, m, dcid, true)
+                }
+            }
         }
     }
 }
@@ -489,6 +721,13 @@ priv fn add_all_referenced_types(mut classes: Map<str, BindingEntry>, m: ns.andr
 
 priv fn is_bound_class(classes: Map<str, BindingEntry>, jni_name: str) -> bool {
     classes.contains(jni_name) || is_built_in(jni_name)
+}
+
+priv fn is_full_class(classes: Map<str, BindingEntry>, jni_name: str) -> bool {
+    match classes.get_view(jni_name) {
+        .Some(e) => e.full,
+        .None => false,
+    }
 }
 
 priv fn blood_param_type(ty: ns.android.metadata.JType) -> str {
@@ -1155,9 +1394,10 @@ priv fn emit_compose_fn(
         for i in 0..rc {
             if param_has_default(cf, i) {
                 let pty = blood_param_type(info.signature.params[i])
-                out.push("    pub ${param_idents[i]}: Option<$pty>,\n")
+                out.push("    pub ${param_idents[i]}: Option<$pty> = .None,\n")
             }
         }
+        out.push("    pub _changed: i32 = 0i32,\n")
         out.push("}\n")
         out.push("pub fn $opts_ty.default() -> $opts_ty {\n")
         out.push("    $opts_ty {\n")
@@ -1166,6 +1406,7 @@ priv fn emit_compose_fn(
                 out.push("        ${param_idents[i]}: .None,\n")
             }
         }
+        out.push("        _changed: 0i32,\n")
         out.push("    }\n")
         out.push("}\n")
     }
@@ -1240,8 +1481,12 @@ priv fn emit_compose_fn(
         }
     }
     jvals.push("ns.android.runtime.JValue.from_obj(composer.raw)")
-    for _ in 0..cf.changed_ints.to_u64() {
-        jvals.push("ns.android.runtime.JValue.from_i32(0i32)")
+    for cidx in 0..cf.changed_ints.to_u64() {
+        if cidx == 0u64 && has_opts {
+            jvals.push("ns.android.runtime.JValue.from_i32(opts._changed)")
+        } else {
+            jvals.push("ns.android.runtime.JValue.from_i32(0i32)")
+        }
     }
     for d in 0..cf.default_ints.to_u64() {
         if has_opts {
@@ -1447,10 +1692,203 @@ priv fn emit_typed_dispatcher(
     out.push("}\n")
 }
 
+priv fn emit_modifier_extensions(
+    mut out: str,
+    m: ns.android.metadata.Metadata,
+    classes: Map<str, BindingEntry>,
+    src: SourceScan,
+    mut used: Set<str>,
+    min_sdk: u32,
+    mut alloc: SlotAlloc,
+) {
+    if is_bound_class(classes, "androidx/compose/ui/Modifier$$Companion") && !used.contains("empty") {
+        used.insert("empty")
+        out.push("pub fn Modifier.empty() -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    Modifier.Companion()?.as_modifier()\n")
+        out.push("}\n")
+    }
+    let size_cslot = alloc.class_slot("androidx/compose/foundation/layout/SizeKt")
+    let default_fills = [
+        ("fill_max_size", "fillMaxSize"),
+        ("fill_max_width", "fillMaxWidth"),
+        ("fill_max_height", "fillMaxHeight"),
+    ]
+    for df in default_fills {
+        if src.mentions(df.0) && !used.contains(df.0) {
+            used.insert(df.0.clone())
+            let mslot = alloc.member_slot()
+            let jmeth = blood_str_literal(df.1)
+            let what_lit = blood_str_literal("Modifier.${df.0}")
+            out.push("pub fn Modifier.${df.0}(obj: Modifier) -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${size_cslot}u64, ${mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", $jmeth, \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(obj.raw), ns.android.runtime.JValue.from_f32(1.0f32)])?\n")
+            out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: $what_lit } }\n")
+            out.push("    Modifier.from_raw(raw)\n")
+            out.push("}\n")
+        }
+    }
+    if src.mentions("padding_hv") && !used.contains("padding_hv") {
+        used.insert("padding_hv")
+        let pcslot = alloc.class_slot("androidx/compose/foundation/layout/PaddingKt")
+        let pmslot = alloc.member_slot()
+        out.push("pub fn Modifier.padding_hv(obj: Modifier, horizontal: f32, vertical: f32) -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${pcslot}u64, ${pmslot}u64, \"androidx/compose/foundation/layout/PaddingKt\", \"padding-VpY3zN4\", \"(Landroidx/compose/ui/Modifier;FF)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(obj.raw), ns.android.runtime.JValue.from_f32(horizontal), ns.android.runtime.JValue.from_f32(vertical)])?\n")
+        out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Modifier.padding_hv\" } }\n")
+        out.push("    Modifier.from_raw(raw)\n")
+        out.push("}\n")
+    }
+    if src.mentions("vertical_scroll_default") && !used.contains("vertical_scroll_default") && is_bound_class(classes, "androidx/compose/foundation/ScrollState") {
+        used.insert("vertical_scroll_default")
+        let scslot = alloc.class_slot("androidx/compose/foundation/ScrollKt")
+        let smslot = alloc.member_slot()
+        out.push("pub fn Modifier.vertical_scroll_default(obj: Modifier, state: androidx.compose.foundation.ScrollState) -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${scslot}u64, ${smslot}u64, \"androidx/compose/foundation/ScrollKt\", \"verticalScroll\", \"(Landroidx/compose/ui/Modifier;Landroidx/compose/foundation/ScrollState;ZLandroidx/compose/foundation/gestures/FlingBehavior;Z)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(obj.raw), ns.android.runtime.JValue.from_obj(state.raw), ns.android.runtime.JValue.from_bool(true), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_bool(false)])?\n")
+        out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Modifier.vertical_scroll_default\" } }\n")
+        out.push("    Modifier.from_raw(raw)\n")
+        out.push("}\n")
+    }
+    if (src.mentions("background_color") || src.mentions("background_rounded")) && !used.contains("background_color") {
+        let bg_cslot = alloc.class_slot("androidx/compose/foundation/BackgroundKt")
+        let bg_mslot = alloc.member_slot()
+        if src.mentions("background_color") {
+            used.insert("background_color")
+            let rect_cslot = alloc.class_slot("androidx/compose/ui/graphics/RectangleShapeKt")
+            let rect_mslot = alloc.member_slot()
+            out.push("pub fn Modifier.background_color(obj: Modifier, color: i64) -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let shape = ns.android.runtime.Jni.call_static_obj(${rect_cslot}u64, ${rect_mslot}u64, \"androidx/compose/ui/graphics/RectangleShapeKt\", \"getRectangleShape\", \"()Landroidx/compose/ui/graphics/Shape;\", [])?\n")
+            out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${bg_cslot}u64, ${bg_mslot}u64, \"androidx/compose/foundation/BackgroundKt\", \"background-bw27NRU\", \"(Landroidx/compose/ui/Modifier;JLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(obj.raw), ns.android.runtime.JValue.from_i64(color), ns.android.runtime.JValue.from_obj(shape)])?\n")
+            out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Modifier.background_color\" } }\n")
+            out.push("    Modifier.from_raw(raw)\n")
+            out.push("}\n")
+        }
+        if src.mentions("background_rounded") && !used.contains("background_rounded") {
+            used.insert("background_rounded")
+            let rnd_cslot = alloc.class_slot("androidx/compose/foundation/shape/RoundedCornerShapeKt")
+            let rnd_mslot = alloc.member_slot()
+            out.push("pub fn Modifier.background_rounded(obj: Modifier, color: i64, radius_dp: f32) -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let shape = ns.android.runtime.Jni.call_static_obj(${rnd_cslot}u64, ${rnd_mslot}u64, \"androidx/compose/foundation/shape/RoundedCornerShapeKt\", \"RoundedCornerShape-0680j_4\", \"(F)Landroidx/compose/foundation/shape/RoundedCornerShape;\", [ns.android.runtime.JValue.from_f32(radius_dp)])?\n")
+            out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${bg_cslot}u64, ${bg_mslot}u64, \"androidx/compose/foundation/BackgroundKt\", \"background-bw27NRU\", \"(Landroidx/compose/ui/Modifier;JLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(obj.raw), ns.android.runtime.JValue.from_i64(color), ns.android.runtime.JValue.from_obj(shape)])?\n")
+            out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Modifier.background_rounded\" } }\n")
+            out.push("    Modifier.from_raw(raw)\n")
+            out.push("}\n")
+        }
+    }
+    if src.mentions("on_click") && !used.contains("on_click") && is_bound_class(classes, "kotlin/jvm/functions/Function0") {
+        used.insert("on_click")
+        let cl_cslot = alloc.class_slot("androidx/compose/foundation/ClickableKt")
+        let cl_mslot = alloc.member_slot()
+        out.push("pub fn Modifier.on_click(obj: Modifier, on_click: kotlin.jvm.functions.Function0) -> Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${cl_cslot}u64, ${cl_mslot}u64, \"androidx/compose/foundation/ClickableKt\", \"clickable-XHw0xAI\", \"(Landroidx/compose/ui/Modifier;ZLjava/lang/String;Landroidx/compose/ui/semantics/Role;Lkotlin/jvm/functions/Function0;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(obj.raw), ns.android.runtime.JValue.from_bool(true), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_obj(on_click.raw)])?\n")
+        out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Modifier.on_click\" } }\n")
+        out.push("    Modifier.from_raw(raw)\n")
+        out.push("}\n")
+    }
+    let exts = m.modifier_extensions()
+    let cands: Vec<(ns.android.metadata.ModifierExtFact, u32, ns.android.metadata.MethodInfo)> = []
+    let seen_keys: Set<str> = Set.new()
+    for ke in move exts {
+        let base = clamp_ident(method_name(ke.kotlin_name), 100u64)
+        if !src.mentions_method_family(base) {
+            continue
+        }
+        let ocid = match m.find_class(ke.owner_jni) {
+            .Some(id) => id,
+            .None => continue,
+        }
+        for info in m.class_static_methods(ocid) {
+            if info.name != ke.jvm_name || info.jni_signature != ke.jvm_desc {
+                continue
+            }
+            if !is_accessible(info) || sig_has_unknown(info.signature) {
+                continue
+            }
+            if info.signature.params.is_empty() {
+                continue
+            }
+            let dedup = "${ke.owner_jni}#${info.name}${info.jni_signature}"
+            if seen_keys.contains(dedup) {
+                continue
+            }
+            seen_keys.insert(move dedup)
+            cands.push((ke.clone_fact(), ocid, info.clone()))
+            break
+        }
+    }
+    cands.sort_by_key { c =>
+        let prim_rank = if c.2.signature.params.len() >= 2u64 && c.2.signature.params[1u64] is .Primitive(_) { "0" } else { "1" }
+        "${c.0.kotlin_name}\t$prim_rank\t${c.2.signature.params.len()}\t${c.0.owner_jni}\t${c.0.jvm_desc}"
+    }
+
+    for c in move cands {
+        let ke = c.0
+        let ocid = c.1
+        let info = c.2
+        let base = clamp_ident(method_name(ke.kotlin_name), 100u64)
+        let fname = base.clone()
+        if used.contains(fname) {
+            let pnames: Vec<str> = []
+            for pi in 1..ke.param_names.len() {
+                pnames.push(snake_case(ke.param_names[pi]))
+            }
+            let by_params = if pnames.is_empty() {
+                base.clone()
+            } else {
+                clamp_ident(join_ident_suffix(base, std.text.join(pnames, "_")), 100u64)
+            }
+            if !used.contains(by_params) {
+                fname = by_params
+            } else {
+                let tsfx = base.clone()
+                for pi in 1..info.signature.params.len() {
+                    tsfx = join_ident_suffix(tsfx, overload_suffix(info.signature.params[pi]))
+                }
+                fname = clamp_ident(tsfx, 100u64)
+            }
+        }
+        if used.contains(fname) {
+            continue
+        }
+        used.insert(fname.clone())
+
+        let gate = method_api_gate(m, ocid, info, min_sdk)
+        let cslot = alloc.class_slot(ke.owner_jni)
+        let mslot = alloc.member_slot()
+        let cls_lit = blood_str_literal(ke.owner_jni)
+        let meth_lit = blood_str_literal(info.name)
+        let sig_lit = blood_str_literal(info.jni_signature)
+        let what_lit = blood_str_literal("Modifier.$fname")
+
+        let params: Vec<str> = ["obj: Modifier"]
+        let jvals: Vec<str> = ["ns.android.runtime.JValue.from_obj(obj.raw)"]
+        for pi in 1..info.signature.params.len() {
+            let p = info.signature.params[pi]
+            let pty = blood_param_type(p)
+            params.push("a$pi: $pty")
+        }
+        out.push("pub fn Modifier.$fname(${std.text.join(params, ", ")}) -> Modifier ${needs_clause(gate)} fails { ns.android.runtime.JavaError } {\n")
+        emit_api_gate_stmt(mut out, gate)
+        for pi in 1..info.signature.params.len() {
+            let p = info.signature.params[pi]
+            if is_text_param(p) {
+                out.push("    let s$pi = ns.android.runtime.Jni.new_string(a$pi)?\n")
+                out.push("    defer ns.android.runtime.Jni.delete_local_ref(s$pi)\n")
+                jvals.push("ns.android.runtime.JValue.from_obj(s$pi)")
+            } else {
+                jvals.push(jvalue_ctor(p, "a$pi"))
+            }
+        }
+        let args_arr = "[${std.text.join(jvals, ", ")}]"
+        out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${cslot}u64, ${mslot}u64, $cls_lit, $meth_lit, $sig_lit, $args_arr)?\n")
+        out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: $what_lit } }\n")
+        out.push("    Modifier.from_raw(raw)\n")
+        out.push("}\n")
+    }
+}
+
 priv fn emit_class(
     mut out: str,
     m: ns.android.metadata.Metadata,
     classes: Map<str, BindingEntry>,
+    src: SourceScan,
     jni_name: str,
     entry: BindingEntry,
     mut name_cache: Map<str, ClassNames>,
@@ -1929,12 +2367,298 @@ priv fn emit_class(
             }
         }
     }
+    if jni_name == "androidx/compose/ui/Modifier" {
+        emit_modifier_extensions(mut out, m, classes, src, mut used, min_sdk, mut alloc)
+    }
+    if jni_name == "androidx/compose/runtime/Composer" {
+        emit_composer_helpers(mut out, classes, mut alloc)
+    }
+    if jni_name == "androidx/compose/runtime/State" {
+        emit_state_helpers(mut out, mut alloc)
+    }
+    if jni_name == "androidx/compose/runtime/MutableIntState" {
+        if !used.contains("get") {
+            out.push("pub fn MutableIntState.get(obj: MutableIntState) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    obj.get_int_value()?\n")
+            out.push("}\n")
+        }
+        if !used.contains("set") {
+            out.push("pub fn MutableIntState.set(obj: MutableIntState, value: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    obj.set_int_value(value)?\n")
+            out.push("}\n")
+        }
+        if !used.contains("add") {
+            out.push("pub fn MutableIntState.add(obj: MutableIntState, delta: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    obj.set_int_value(obj.get_int_value()? + delta)?\n")
+            out.push("}\n")
+        }
+    }
+    if jni_name == "androidx/compose/runtime/MutableFloatState" {
+        if !used.contains("get") {
+            out.push("pub fn MutableFloatState.get(obj: MutableFloatState) -> f32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    obj.get_float_value()?\n")
+            out.push("}\n")
+        }
+        if !used.contains("set") {
+            out.push("pub fn MutableFloatState.set(obj: MutableFloatState, value: f32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    obj.set_float_value(value)?\n")
+            out.push("}\n")
+        }
+    }
+    if jni_name == "androidx/compose/runtime/ProvidableCompositionLocal" {
+        emit_providable_local_helpers(mut out, classes, mut alloc)
+    }
+    if jni_name == "androidx/compose/ui/graphics/drawscope/DrawScope" {
+        emit_draw_scope_helpers(mut out, mut alloc)
+    }
+    if jni_name == "androidx/compose/ui/layout/MeasureScope" {
+        emit_measure_scope_helpers(mut out, classes, mut alloc)
+    }
     out.push("\n")
+}
+
+priv fn emit_state_helpers(mut out: str, mut alloc: SlotAlloc) {
+    let num_cslot = alloc.class_slot("java/lang/Number")
+    let int_mslot = alloc.member_slot()
+    let flt_mslot = alloc.member_slot()
+    let bool_cslot = alloc.class_slot("java/lang/Boolean")
+    let bool_mslot = alloc.member_slot()
+    out.push("pub fn State.get_i32(obj: State) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("    let v = obj.get_value()?\n")
+    out.push("    ns.android.runtime.Jni.call_i32(${num_cslot}u64, ${int_mslot}u64, \"java/lang/Number\", v.raw, \"intValue\", \"()I\", [])?\n")
+    out.push("}\n")
+    out.push("pub fn State.get_f32(obj: State) -> f32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("    let v = obj.get_value()?\n")
+    out.push("    ns.android.runtime.Jni.call_f32(${num_cslot}u64, ${flt_mslot}u64, \"java/lang/Number\", v.raw, \"floatValue\", \"()F\", [])?\n")
+    out.push("}\n")
+    out.push("pub fn State.get_bool(obj: State) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("    let v = obj.get_value()?\n")
+    out.push("    ns.android.runtime.Jni.call_bool(${bool_cslot}u64, ${bool_mslot}u64, \"java/lang/Boolean\", v.raw, \"booleanValue\", \"()Z\", [])?\n")
+    out.push("}\n")
+    out.push("pub fn State.get_str(obj: State) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("    let v = obj.get_value()?\n")
+    out.push("    ns.android.runtime.Jni.read_string(v.raw)?\n")
+    out.push("}\n")
+}
+
+priv fn emit_providable_local_helpers(mut out: str, classes: Map<str, BindingEntry>, mut alloc: SlotAlloc) {
+    if is_bound_class(classes, "androidx/compose/runtime/ProvidedValue") {
+        let int_cslot = alloc.class_slot("java/lang/Integer")
+        let int_mslot = alloc.member_slot()
+        out.push("pub fn ProvidableCompositionLocal.provides_str(obj: ProvidableCompositionLocal, value: str) -> androidx.compose.runtime.ProvidedValue needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let jstr = ns.android.runtime.Jni.new_string(value)?\n")
+        out.push("    defer ns.android.runtime.Jni.delete_local_ref(jstr)\n")
+        out.push("    obj.provides(ns.android.runtime.JavaObject.from_raw(jstr))?\n")
+        out.push("}\n")
+        out.push("pub fn ProvidableCompositionLocal.provides_i32(obj: ProvidableCompositionLocal, value: i32) -> androidx.compose.runtime.ProvidedValue needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let boxed = ns.android.runtime.Jni.call_static_obj(${int_cslot}u64, ${int_mslot}u64, \"java/lang/Integer\", \"valueOf\", \"(I)Ljava/lang/Integer;\", [ns.android.runtime.JValue.from_i32(value)])?\n")
+        out.push("    obj.provides(ns.android.runtime.JavaObject.from_raw(boxed))?\n")
+        out.push("}\n")
+    }
+    if is_full_class(classes, "androidx/compose/runtime/Composer") && is_bound_class(classes, "androidx/compose/runtime/CompositionLocal") {
+        let num_cslot = alloc.class_slot("java/lang/Number")
+        let int_mslot = alloc.member_slot()
+        out.push("pub fn ProvidableCompositionLocal.current(obj: ProvidableCompositionLocal, composer: androidx.compose.runtime.Composer) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    composer.consume(obj.as_composition_local())?\n")
+        out.push("}\n")
+        out.push("pub fn ProvidableCompositionLocal.current_str(obj: ProvidableCompositionLocal, composer: androidx.compose.runtime.Composer) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let v = composer.consume(obj.as_composition_local())?\n")
+        out.push("    ns.android.runtime.Jni.read_string(v.raw)?\n")
+        out.push("}\n")
+        out.push("pub fn ProvidableCompositionLocal.current_i32(obj: ProvidableCompositionLocal, composer: androidx.compose.runtime.Composer) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let v = composer.consume(obj.as_composition_local())?\n")
+        out.push("    ns.android.runtime.Jni.call_i32(${num_cslot}u64, ${int_mslot}u64, \"java/lang/Number\", v.raw, \"intValue\", \"()I\", [])?\n")
+        out.push("}\n")
+    }
+}
+
+priv fn emit_draw_scope_helpers(mut out: str, mut alloc: SlotAlloc) {
+    let ds_cslot = alloc.class_slot("androidx/compose/ui/graphics/drawscope/DrawScope")
+    let rect_mslot = alloc.member_slot()
+    let line_mslot = alloc.member_slot()
+    let fill_cslot = alloc.class_slot("androidx/compose/ui/graphics/drawscope/Fill")
+    let fill_fslot = alloc.member_slot()
+    let bm_cslot = alloc.class_slot("androidx/compose/ui/graphics/BlendMode")
+    let bm_fslot = alloc.member_slot()
+    let bmc_jni = "androidx/compose/ui/graphics/BlendMode$$Companion"
+    let bmc_cslot = alloc.class_slot(bmc_jni)
+    let bmc_lit = blood_str_literal(bmc_jni)
+    let bmc_sig = blood_str_literal("Landroidx/compose/ui/graphics/BlendMode$$Companion;")
+    let srcover_mslot = alloc.member_slot()
+    let sc_cslot = alloc.class_slot("androidx/compose/ui/graphics/StrokeCap")
+    let sc_fslot = alloc.member_slot()
+    let scc_jni = "androidx/compose/ui/graphics/StrokeCap$$Companion"
+    let scc_cslot = alloc.class_slot(scc_jni)
+    let scc_lit = blood_str_literal(scc_jni)
+    let scc_sig = blood_str_literal("Landroidx/compose/ui/graphics/StrokeCap$$Companion;")
+    let round_mslot = alloc.member_slot()
+
+    out.push("pub fn DrawScope.rect(obj: DrawScope, color: i64, top_left: i64, size: i64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("    let fill = ns.android.runtime.Jni.get_static_field_obj(${fill_cslot}u64, ${fill_fslot}u64, \"androidx/compose/ui/graphics/drawscope/Fill\", \"INSTANCE\", \"Landroidx/compose/ui/graphics/drawscope/Fill;\")?\n")
+    out.push("    let bmc = ns.android.runtime.Jni.get_static_field_obj(${bm_cslot}u64, ${bm_fslot}u64, \"androidx/compose/ui/graphics/BlendMode\", \"Companion\", $bmc_sig)?\n")
+    out.push("    let src_over = ns.android.runtime.Jni.call_i32(${bmc_cslot}u64, ${srcover_mslot}u64, $bmc_lit, bmc, \"getSrcOver-0nO6VwU\", \"()I\", [])?\n")
+    out.push("    ns.android.runtime.Jni.call_void(${ds_cslot}u64, ${rect_mslot}u64, \"androidx/compose/ui/graphics/drawscope/DrawScope\", obj.raw, \"drawRect-n-J9OG0\", \"(JJJFLandroidx/compose/ui/graphics/drawscope/DrawStyle;Landroidx/compose/ui/graphics/ColorFilter;I)V\", [ns.android.runtime.JValue.from_i64(color), ns.android.runtime.JValue.from_i64(top_left), ns.android.runtime.JValue.from_i64(size), ns.android.runtime.JValue.from_f32(1.0f32), ns.android.runtime.JValue.from_obj(fill), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_i32(src_over)])?\n")
+    out.push("}\n")
+
+    out.push("pub fn DrawScope.line(obj: DrawScope, color: i64, start: i64, end: i64, stroke_width: f32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+    out.push("    let bmc = ns.android.runtime.Jni.get_static_field_obj(${bm_cslot}u64, ${bm_fslot}u64, \"androidx/compose/ui/graphics/BlendMode\", \"Companion\", $bmc_sig)?\n")
+    out.push("    let src_over = ns.android.runtime.Jni.call_i32(${bmc_cslot}u64, ${srcover_mslot}u64, $bmc_lit, bmc, \"getSrcOver-0nO6VwU\", \"()I\", [])?\n")
+    out.push("    let scc = ns.android.runtime.Jni.get_static_field_obj(${sc_cslot}u64, ${sc_fslot}u64, \"androidx/compose/ui/graphics/StrokeCap\", \"Companion\", $scc_sig)?\n")
+    out.push("    let round_cap = ns.android.runtime.Jni.call_i32(${scc_cslot}u64, ${round_mslot}u64, $scc_lit, scc, \"getRound-KaPHkGw\", \"()I\", [])?\n")
+    out.push("    ns.android.runtime.Jni.call_void(${ds_cslot}u64, ${line_mslot}u64, \"androidx/compose/ui/graphics/drawscope/DrawScope\", obj.raw, \"drawLine-NGM6Ib0\", \"(JJJFILandroidx/compose/ui/graphics/PathEffect;FLandroidx/compose/ui/graphics/ColorFilter;I)V\", [ns.android.runtime.JValue.from_i64(color), ns.android.runtime.JValue.from_i64(start), ns.android.runtime.JValue.from_i64(end), ns.android.runtime.JValue.from_f32(stroke_width), ns.android.runtime.JValue.from_i32(round_cap), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_f32(1.0f32), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_i32(src_over)])?\n")
+    out.push("}\n")
+}
+
+priv fn emit_measure_scope_helpers(mut out: str, classes: Map<str, BindingEntry>, mut alloc: SlotAlloc) {
+    if is_bound_class(classes, "kotlin/jvm/functions/Function1") && is_bound_class(classes, "androidx/compose/ui/layout/MeasureResult") {
+        let col_cslot = alloc.class_slot("java/util/Collections")
+        let empty_mslot = alloc.member_slot()
+        let ms_cslot = alloc.class_slot("androidx/compose/ui/layout/MeasureScope")
+        let lay_mslot = alloc.member_slot()
+        out.push("pub fn MeasureScope.layout_simple(obj: MeasureScope, width: i32, height: i32, placement_block: kotlin.jvm.functions.Function1) -> androidx.compose.ui.layout.MeasureResult needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let empty_map = ns.android.runtime.Jni.call_static_obj(${col_cslot}u64, ${empty_mslot}u64, \"java/util/Collections\", \"emptyMap\", \"()Ljava/util/Map;\", [])?\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_obj(${ms_cslot}u64, ${lay_mslot}u64, \"androidx/compose/ui/layout/MeasureScope\", obj.raw, \"layout\", \"(IILjava/util/Map;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/layout/MeasureResult;\", [ns.android.runtime.JValue.from_i32(width), ns.android.runtime.JValue.from_i32(height), ns.android.runtime.JValue.from_obj(empty_map), ns.android.runtime.JValue.from_obj(placement_block.raw)])?\n")
+        out.push("    if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"MeasureScope.layout_simple\" } }\n")
+        out.push("    androidx.compose.ui.layout.MeasureResult.from_raw(raw)\n")
+        out.push("}\n")
+    }
+}
+
+priv fn emit_composer_helpers(
+    mut out: str,
+    classes: Map<str, BindingEntry>,
+    mut alloc: SlotAlloc,
+) {
+    if is_bound_class(classes, "androidx/compose/runtime/ScopeUpdateScope") {
+        let cslot = alloc.class_slot("androidx/compose/runtime/Composer")
+        let mslot = alloc.member_slot()
+        out.push("pub fn Composer.try_end_restart_group(obj: Composer) -> Option<androidx.compose.runtime.ScopeUpdateScope> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_obj(${cslot}u64, ${mslot}u64, \"androidx/compose/runtime/Composer\", obj.raw, \"endRestartGroup\", \"()Landroidx/compose/runtime/ScopeUpdateScope;\", [])?\n")
+        out.push("    if raw == 0u64 { .None } else { .Some(androidx.compose.runtime.ScopeUpdateScope.from_raw(raw)) }\n")
+        out.push("}\n")
+    }
+    let has_companion = is_full_class(classes, "androidx/compose/runtime/Composer$$Companion")
+    if has_companion {
+        out.push("pub fn Composer.remember_slot(obj: Composer) -> Option<ns.android.runtime.JavaObject> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let prev = obj.remembered_value()?\n")
+        out.push("    if prev.raw == 0u64 { return .None }\n")
+        out.push("    let empty = Composer.Companion()?.get_empty()?\n")
+        out.push("    if ns.android.runtime.Jni.is_same_object(prev.raw, empty.raw)? { .None } else { .Some(prev) }\n")
+        out.push("}\n")
+        out.push("pub fn Composer.remember_slot_i32(obj: Composer, key: i32) -> Option<ns.android.runtime.JavaObject> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let invalid = obj.changed_int(key)?\n")
+        out.push("    let prev = obj.remembered_value()?\n")
+        out.push("    if invalid || prev.raw == 0u64 { return .None }\n")
+        out.push("    let empty = Composer.Companion()?.get_empty()?\n")
+        out.push("    if ns.android.runtime.Jni.is_same_object(prev.raw, empty.raw)? { .None } else { .Some(prev) }\n")
+        out.push("}\n")
+        out.push("pub fn Composer.remember_slot_obj(obj: Composer, key: ns.android.runtime.JavaObject) -> Option<ns.android.runtime.JavaObject> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let invalid = obj.changed_object(key)?\n")
+        out.push("    let prev = obj.remembered_value()?\n")
+        out.push("    if invalid || prev.raw == 0u64 { return .None }\n")
+        out.push("    let empty = Composer.Companion()?.get_empty()?\n")
+        out.push("    if ns.android.runtime.Jni.is_same_object(prev.raw, empty.raw)? { .None } else { .Some(prev) }\n")
+        out.push("}\n")
+
+        if is_bound_class(classes, "androidx/compose/runtime/MutableIntState") {
+            let scslot = alloc.class_slot("androidx/compose/runtime/SnapshotIntStateKt")
+            let smslot = alloc.member_slot()
+            out.push("pub fn Composer.remember_int_state(obj: Composer, initial: i32) -> androidx.compose.runtime.MutableIntState needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    match obj.remember_slot()? {\n")
+            out.push("        .Some(prev) => androidx.compose.runtime.MutableIntState.from_raw(prev.raw),\n")
+            out.push("        .None => {\n")
+            out.push("            let raw = ns.android.runtime.Jni.call_static_obj(${scslot}u64, ${smslot}u64, \"androidx/compose/runtime/SnapshotIntStateKt\", \"mutableIntStateOf\", \"(I)Landroidx/compose/runtime/MutableIntState;\", [ns.android.runtime.JValue.from_i32(initial)])?\n")
+            out.push("            if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Composer.remember_int_state\" } }\n")
+            out.push("            obj.update_remembered_value(ns.android.runtime.JavaObject.from_raw(raw))?\n")
+            out.push("            androidx.compose.runtime.MutableIntState.from_raw(raw)\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("}\n")
+        }
+        if is_bound_class(classes, "androidx/compose/runtime/MutableFloatState") {
+            let scslot = alloc.class_slot("androidx/compose/runtime/SnapshotFloatStateKt")
+            let smslot = alloc.member_slot()
+            out.push("pub fn Composer.remember_float_state(obj: Composer, initial: f32) -> androidx.compose.runtime.MutableFloatState needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    match obj.remember_slot()? {\n")
+            out.push("        .Some(prev) => androidx.compose.runtime.MutableFloatState.from_raw(prev.raw),\n")
+            out.push("        .None => {\n")
+            out.push("            let raw = ns.android.runtime.Jni.call_static_obj(${scslot}u64, ${smslot}u64, \"androidx/compose/runtime/SnapshotFloatStateKt\", \"mutableFloatStateOf\", \"(F)Landroidx/compose/runtime/MutableFloatState;\", [ns.android.runtime.JValue.from_f32(initial)])?\n")
+            out.push("            if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Composer.remember_float_state\" } }\n")
+            out.push("            obj.update_remembered_value(ns.android.runtime.JavaObject.from_raw(raw))?\n")
+            out.push("            androidx.compose.runtime.MutableFloatState.from_raw(raw)\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("}\n")
+        }
+        if is_bound_class(classes, "androidx/compose/runtime/State") && is_bound_class(classes, "kotlin/jvm/functions/Function0") {
+            let scslot = alloc.class_slot("androidx/compose/runtime/SnapshotStateKt")
+            let smslot = alloc.member_slot()
+            out.push("pub fn Composer.remember_derived_state(obj: Composer, calc: kotlin.jvm.functions.Function0) -> androidx.compose.runtime.State needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    match obj.remember_slot()? {\n")
+            out.push("        .Some(prev) => androidx.compose.runtime.State.from_raw(prev.raw),\n")
+            out.push("        .None => {\n")
+            out.push("            let raw = ns.android.runtime.Jni.call_static_obj(${scslot}u64, ${smslot}u64, \"androidx/compose/runtime/SnapshotStateKt\", \"derivedStateOf\", \"(Lkotlin/jvm/functions/Function0;)Landroidx/compose/runtime/State;\", [ns.android.runtime.JValue.from_obj(calc.raw)])?\n")
+            out.push("            if raw == 0u64 { fail ns.android.runtime.JavaError.NullRef { what: \"Composer.remember_derived_state\" } }\n")
+            out.push("            obj.update_remembered_value(ns.android.runtime.JavaObject.from_raw(raw))?\n")
+            out.push("            androidx.compose.runtime.State.from_raw(raw)\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("}\n")
+        }
+    }
+    let has_layout_node = is_bound_class(classes, "androidx/compose/ui/Modifier") &&
+        is_bound_class(classes, "androidx/compose/ui/layout/MeasurePolicy") &&
+        is_full_class(classes, "androidx/compose/ui/ComposedModifierKt") &&
+        is_bound_class(classes, "androidx/compose/runtime/CompositionLocalMap") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function0") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function2")
+    if has_layout_node {
+        let node_cslot = alloc.class_slot("androidx/compose/ui/node/ComposeUiNode")
+        let comp_fslot = alloc.member_slot()
+        let comp_jni = "androidx/compose/ui/node/ComposeUiNode$$Companion"
+        let comp_cslot = alloc.class_slot(comp_jni)
+        let comp_lit = blood_str_literal(comp_jni)
+        let comp_sig_lit = blood_str_literal("Landroidx/compose/ui/node/ComposeUiNode$$Companion;")
+        let ctor_mslot = alloc.member_slot()
+        let mp_mslot = alloc.member_slot()
+        let loc_mslot = alloc.member_slot()
+        let mod_mslot = alloc.member_slot()
+        let key_mslot = alloc.member_slot()
+        let int_cslot = alloc.class_slot("java/lang/Integer")
+        let int_mslot = alloc.member_slot()
+        out.push("pub fn Composer.start_layout_node(\n")
+        out.push("    obj: Composer,\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    measure_policy: androidx.compose.ui.layout.MeasurePolicy,\n")
+        out.push(") needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let key_hash = obj.get_compound_key_hash()?\n")
+        out.push("    let materialized = androidx.compose.ui.ComposedModifierKt.materialize_modifier(obj, modifier)?\n")
+        out.push("    let locals = obj.get_current_composition_local_map()?\n")
+        out.push("    let comp = ns.android.runtime.Jni.get_static_field_obj(${node_cslot}u64, ${comp_fslot}u64, \"androidx/compose/ui/node/ComposeUiNode\", \"Companion\", $comp_sig_lit)?\n")
+        out.push("    let ctor = ns.android.runtime.Jni.call_obj(${comp_cslot}u64, ${ctor_mslot}u64, $comp_lit, comp, \"getConstructor\", \"()Lkotlin/jvm/functions/Function0;\", [])?\n")
+        out.push("    let set_mp = ns.android.runtime.Jni.call_obj(${comp_cslot}u64, ${mp_mslot}u64, $comp_lit, comp, \"getSetMeasurePolicy\", \"()Lkotlin/jvm/functions/Function2;\", [])?\n")
+        out.push("    let set_loc = ns.android.runtime.Jni.call_obj(${comp_cslot}u64, ${loc_mslot}u64, $comp_lit, comp, \"getSetResolvedCompositionLocals\", \"()Lkotlin/jvm/functions/Function2;\", [])?\n")
+        out.push("    let set_mod = ns.android.runtime.Jni.call_obj(${comp_cslot}u64, ${mod_mslot}u64, $comp_lit, comp, \"getSetModifier\", \"()Lkotlin/jvm/functions/Function2;\", [])?\n")
+        out.push("    let set_key = ns.android.runtime.Jni.call_obj(${comp_cslot}u64, ${key_mslot}u64, $comp_lit, comp, \"getSetCompositeKeyHash\", \"()Lkotlin/jvm/functions/Function2;\", [])?\n")
+        out.push("    let boxed_key = ns.android.runtime.Jni.call_static_obj(${int_cslot}u64, ${int_mslot}u64, \"java/lang/Integer\", \"valueOf\", \"(I)Ljava/lang/Integer;\", [ns.android.runtime.JValue.from_i32(key_hash)])?\n")
+        out.push("    obj.start_reusable_node()?\n")
+        out.push("    if obj.get_inserting()? {\n")
+        out.push("        obj.create_node(kotlin.jvm.functions.Function0.from_raw(ctor))?\n")
+        out.push("    } else {\n")
+        out.push("        obj.use_node()?\n")
+        out.push("    }\n")
+        out.push("    obj.apply(measure_policy.as_object(), kotlin.jvm.functions.Function2.from_raw(set_mp))?\n")
+        out.push("    obj.apply(locals.as_object(), kotlin.jvm.functions.Function2.from_raw(set_loc))?\n")
+        out.push("    obj.apply(materialized.as_object(), kotlin.jvm.functions.Function2.from_raw(set_mod))?\n")
+        out.push("    obj.apply(ns.android.runtime.JavaObject.from_raw(boxed_key), kotlin.jvm.functions.Function2.from_raw(set_key))?\n")
+        out.push("}\n")
+    }
 }
 
 priv fn emit_bindings(
     m: ns.android.metadata.Metadata,
     classes: Map<str, BindingEntry>,
+    src: SourceScan,
     min_sdk: u32,
     mut alloc: SlotAlloc,
 ) -> str {
@@ -1967,11 +2691,396 @@ priv fn emit_bindings(
                 used_ns_structs.insert(type_name(pair.0))
             }
             for pair in sorted {
-                emit_class(mut out, m, classes, pair.0, pair.1, mut name_cache, min_sdk, mut alloc, mut used_ns_structs)
+                emit_class(mut out, m, classes, src, pair.0, pair.1, mut name_cache, min_sdk, mut alloc, mut used_ns_structs)
             }
         }
     }
+    if is_full_class(classes, "androidx/compose/runtime/Composer") {
+        emit_compose_prelude(mut out, classes, mut alloc)
+    }
     out
+}
+
+priv fn emit_compose_prelude(
+    mut out: str,
+    classes: Map<str, BindingEntry>,
+    mut alloc: SlotAlloc,
+) {
+    out.push("namespace compose\n\n")
+    out.push("pub service Scope {\n")
+    out.push("    pub fn composer() -> androidx.compose.runtime.Composer\n")
+    out.push("    pub fn changed() -> i32\n")
+    out.push("}\n\n")
+    out.push("pub layer Scope.Live(c: androidx.compose.runtime.Composer, dirty: i32): Scope {\n")
+    out.push("    pub fn composer() -> androidx.compose.runtime.Composer { c }\n")
+    out.push("    pub fn changed() -> i32 { dirty }\n")
+    out.push("}\n\n")
+    out.push("pub bundle Ui = { ns.android.runtime.Jni, compose.Scope }\n\n")
+    out.push("pub fn composer() -> androidx.compose.runtime.Composer needs { compose.Scope } { Scope.composer() }\n")
+    out.push("pub fn changed() -> i32 needs { compose.Scope } { Scope.changed() }\n")
+    out.push("pub fn forward(from_slot: i32, to_slot: i32) -> i32 needs { compose.Scope } { ns.android.runtime.compose_forward_param(Scope.changed(), from_slot, to_slot) }\n\n")
+
+    out.push("pub fn color(argb: u32) -> i64 { ns.android.runtime.compose_color(argb) }\n")
+    out.push("pub fn sp(v: f32) -> i64 { ns.android.runtime.compose_sp(v) }\n")
+    out.push("pub fn em(v: f32) -> i64 { ns.android.runtime.compose_em(v) }\n")
+    out.push("pub fn offset(x: f32, y: f32) -> i64 { ns.android.runtime.compose_offset(x, y) }\n")
+    out.push("pub fn size(w: f32, h: f32) -> i64 { ns.android.runtime.compose_size(w, h) }\n")
+    out.push("pub fn size_w(packed: i64) -> f32 { ns.android.runtime.compose_size_width(packed) }\n")
+    out.push("pub fn size_h(packed: i64) -> f32 { ns.android.runtime.compose_size_height(packed) }\n")
+    out.push("pub fn forward_changed(dirty: i32, from_slot: i32, to_slot: i32) -> i32 { ns.android.runtime.compose_forward_param(dirty, from_slot, to_slot) }\n\n")
+
+    let has_mod = is_full_class(classes, "androidx/compose/ui/Modifier") &&
+        is_bound_class(classes, "androidx/compose/ui/Modifier$$Companion")
+    if has_mod {
+        let sz_cslot = alloc.class_slot("androidx/compose/foundation/layout/SizeKt")
+        let fw_mslot = alloc.member_slot()
+        let fs_mslot = alloc.member_slot()
+        out.push("pub fn modifier() -> androidx.compose.ui.Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.ui.Modifier.empty()?\n")
+        out.push("}\n")
+        out.push("pub fn mod() -> androidx.compose.ui.Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.ui.Modifier.empty()?\n")
+        out.push("}\n")
+        out.push("pub fn fill_w() -> androidx.compose.ui.Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let base = androidx.compose.ui.Modifier.empty()?\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${sz_cslot}u64, ${fw_mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", \"fillMaxWidth\", \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(base.raw), ns.android.runtime.JValue.from_f32(1.0f32)])?\n")
+        out.push("    androidx.compose.ui.Modifier.from_raw(raw)\n")
+        out.push("}\n")
+        out.push("pub fn fill_max() -> androidx.compose.ui.Modifier needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let base = androidx.compose.ui.Modifier.empty()?\n")
+        out.push("    let raw = ns.android.runtime.Jni.call_static_obj(${sz_cslot}u64, ${fs_mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", \"fillMaxSize\", \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(base.raw), ns.android.runtime.JValue.from_f32(1.0f32)])?\n")
+        out.push("    androidx.compose.ui.Modifier.from_raw(raw)\n")
+        out.push("}\n\n")
+    }
+
+    if is_full_class(classes, "androidx/compose/runtime/SnapshotIntStateKt") &&
+        is_bound_class(classes, "androidx/compose/runtime/MutableIntState") {
+        out.push("pub fn int_state(initial: i32) -> androidx.compose.runtime.MutableIntState needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.runtime.SnapshotIntStateKt.mutable_int_state_of(initial)?\n")
+        out.push("}\n")
+    }
+    if is_full_class(classes, "androidx/compose/runtime/SnapshotFloatStateKt") &&
+        is_bound_class(classes, "androidx/compose/runtime/MutableFloatState") {
+        out.push("pub fn float_state(initial: f32) -> androidx.compose.runtime.MutableFloatState needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.runtime.SnapshotFloatStateKt.mutable_float_state_of(initial)?\n")
+        out.push("}\n")
+    }
+    if is_full_class(classes, "androidx/compose/runtime/SnapshotStateKt") &&
+        is_bound_class(classes, "androidx/compose/runtime/State") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function0") {
+        out.push("pub fn derived_state(calc: kotlin.jvm.functions.Function0) -> androidx.compose.runtime.State needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.runtime.SnapshotStateKt.derived_state_of(calc)?\n")
+        out.push("}\n")
+    }
+    if is_full_class(classes, "androidx/compose/runtime/CompositionLocalKt") &&
+        is_bound_class(classes, "androidx/compose/runtime/ProvidableCompositionLocal") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function0") {
+        out.push("pub fn static_local(default_factory: kotlin.jvm.functions.Function0) -> androidx.compose.runtime.ProvidableCompositionLocal needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.runtime.CompositionLocalKt.static_composition_local_of(default_factory)?\n")
+        out.push("}\n")
+    }
+    if is_full_class(classes, "androidx/activity/compose/ComponentActivityKt") &&
+        is_bound_class(classes, "androidx/activity/ComponentActivity") &&
+        is_bound_class(classes, "androidx/compose/runtime/CompositionContext") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function2") {
+        out.push("pub fn set_content(activity: androidx.activity.ComponentActivity, content: kotlin.jvm.functions.Function2) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.activity.compose.ComponentActivityKt.set_content(activity, androidx.compose.runtime.CompositionContext.from_raw(0u64), content)?\n")
+        out.push("}\n")
+    }
+
+    let has_comp_companion = is_full_class(classes, "androidx/compose/runtime/Composer$$Companion")
+    if has_comp_companion {
+        if is_bound_class(classes, "androidx/compose/runtime/MutableIntState") {
+            out.push("pub fn remember_int(initial: i32) -> androidx.compose.runtime.MutableIntState needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    Scope.composer().remember_int_state(initial)?\n")
+            out.push("}\n")
+        }
+        if is_bound_class(classes, "androidx/compose/runtime/MutableFloatState") {
+            out.push("pub fn remember_float(initial: f32) -> androidx.compose.runtime.MutableFloatState needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    Scope.composer().remember_float_state(initial)?\n")
+            out.push("}\n")
+        }
+        if is_bound_class(classes, "androidx/compose/runtime/State") && is_bound_class(classes, "kotlin/jvm/functions/Function0") {
+            out.push("pub fn remember_derived(calc: kotlin.jvm.functions.Function0) -> androidx.compose.runtime.State needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    Scope.composer().remember_derived_state(calc)?\n")
+            out.push("}\n")
+        }
+    }
+
+    if is_full_class(classes, "androidx/compose/runtime/ProvidableCompositionLocal") &&
+        is_bound_class(classes, "androidx/compose/runtime/CompositionLocal") {
+        out.push("pub fn local(loc: androidx.compose.runtime.ProvidableCompositionLocal) -> ns.android.runtime.JavaObject needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    loc.current(Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn local_str(loc: androidx.compose.runtime.ProvidableCompositionLocal) -> str needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    loc.current_str(Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn local_i32(loc: androidx.compose.runtime.ProvidableCompositionLocal) -> i32 needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    loc.current_i32(Scope.composer())?\n")
+        out.push("}\n")
+    }
+
+    if is_bound_class(classes, "androidx/compose/runtime/ProvidedValue") {
+        out.push("pub fn provide_local(\n")
+        out.push("    provided: androidx.compose.runtime.ProvidedValue,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    c.start_provider(provided)?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_provider()?\n")
+        out.push("}\n\n")
+    }
+
+    let has_layout_node = is_bound_class(classes, "androidx/compose/ui/Modifier") &&
+        is_bound_class(classes, "androidx/compose/ui/layout/MeasurePolicy") &&
+        is_full_class(classes, "androidx/compose/ui/ComposedModifierKt") &&
+        is_bound_class(classes, "androidx/compose/runtime/CompositionLocalMap") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function0") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function2")
+    if has_layout_node {
+        let col_kt_cslot = alloc.class_slot("androidx/compose/foundation/layout/ColumnKt")
+        let col_mp_mslot = alloc.member_slot()
+        let col_pol_mslot = alloc.member_slot()
+        let row_kt_cslot = alloc.class_slot("androidx/compose/foundation/layout/RowKt")
+        let row_mp_mslot = alloc.member_slot()
+        let row_pol_mslot = alloc.member_slot()
+        let arr_cslot = alloc.class_slot("androidx/compose/foundation/layout/Arrangement")
+        let arr_fslot = alloc.member_slot()
+        let sb_mslot = alloc.member_slot()
+        let spaced_mslot = alloc.member_slot()
+        let align_cslot = alloc.class_slot("androidx/compose/ui/Alignment")
+        let align_fslot = alloc.member_slot()
+        let align_comp_jni = "androidx/compose/ui/Alignment$$Companion"
+        let align_comp_cslot = alloc.class_slot(align_comp_jni)
+        let align_comp_lit = blood_str_literal(align_comp_jni)
+        let align_comp_sig = blood_str_literal("Landroidx/compose/ui/Alignment$$Companion;")
+        let align_start_mslot = alloc.member_slot()
+        let align_top_mslot = alloc.member_slot()
+        let align_ts_mslot = alloc.member_slot()
+        let align_ctr_mslot = alloc.member_slot()
+        let box_kt_cslot = alloc.class_slot("androidx/compose/foundation/layout/BoxKt")
+        let box_mp_mslot = alloc.member_slot()
+
+        out.push("pub fn layout(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    policy: androidx.compose.ui.layout.MeasurePolicy,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    c.start_layout_node(modifier, policy)?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn column(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${col_kt_cslot}u64, ${col_mp_mslot}u64, \"androidx/compose/foundation/layout/ColumnKt\", \"getDefaultColumnMeasurePolicy\", \"()Landroidx/compose/ui/layout/MeasurePolicy;\", [])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        let arr_hv_sig = blood_str_literal("()Landroidx/compose/foundation/layout/Arrangement$$HorizontalOrVertical;")
+        let arr_spaced_sig = blood_str_literal("(F)Landroidx/compose/foundation/layout/Arrangement$$HorizontalOrVertical;")
+        let align_horiz_sig = blood_str_literal("()Landroidx/compose/ui/Alignment$$Horizontal;")
+        let align_vert_sig = blood_str_literal("()Landroidx/compose/ui/Alignment$$Vertical;")
+        let col_pol_sig = blood_str_literal("(Landroidx/compose/foundation/layout/Arrangement$$Vertical;Landroidx/compose/ui/Alignment$$Horizontal;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/layout/MeasurePolicy;")
+        let row_pol_sig = blood_str_literal("(Landroidx/compose/foundation/layout/Arrangement$$Horizontal;Landroidx/compose/ui/Alignment$$Vertical;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/layout/MeasurePolicy;")
+
+        out.push("pub fn column_spaced(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    spacing_dp: f32,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let arr = ns.android.runtime.Jni.get_static_field_obj(${arr_cslot}u64, ${arr_fslot}u64, \"androidx/compose/foundation/layout/Arrangement\", \"INSTANCE\", \"Landroidx/compose/foundation/layout/Arrangement;\")?\n")
+        out.push("    let sp = ns.android.runtime.Jni.call_obj(${arr_cslot}u64, ${spaced_mslot}u64, \"androidx/compose/foundation/layout/Arrangement\", arr, \"spacedBy-0680j_4\", $arr_spaced_sig, [ns.android.runtime.JValue.from_f32(spacing_dp)])?\n")
+        out.push("    let ac = ns.android.runtime.Jni.get_static_field_obj(${align_cslot}u64, ${align_fslot}u64, \"androidx/compose/ui/Alignment\", \"Companion\", $align_comp_sig)?\n")
+        out.push("    let st = ns.android.runtime.Jni.call_obj(${align_comp_cslot}u64, ${align_start_mslot}u64, $align_comp_lit, ac, \"getStart\", $align_horiz_sig, [])?\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${col_kt_cslot}u64, ${col_pol_mslot}u64, \"androidx/compose/foundation/layout/ColumnKt\", \"columnMeasurePolicy\", $col_pol_sig, [ns.android.runtime.JValue.from_obj(sp), ns.android.runtime.JValue.from_obj(st), ns.android.runtime.JValue.from_obj(c.raw), ns.android.runtime.JValue.from_i32(0i32)])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn row(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${row_kt_cslot}u64, ${row_mp_mslot}u64, \"androidx/compose/foundation/layout/RowKt\", \"getDefaultRowMeasurePolicy\", \"()Landroidx/compose/ui/layout/MeasurePolicy;\", [])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn row_between(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let arr = ns.android.runtime.Jni.get_static_field_obj(${arr_cslot}u64, ${arr_fslot}u64, \"androidx/compose/foundation/layout/Arrangement\", \"INSTANCE\", \"Landroidx/compose/foundation/layout/Arrangement;\")?\n")
+        out.push("    let sb = ns.android.runtime.Jni.call_obj(${arr_cslot}u64, ${sb_mslot}u64, \"androidx/compose/foundation/layout/Arrangement\", arr, \"getSpaceBetween\", $arr_hv_sig, [])?\n")
+        out.push("    let ac = ns.android.runtime.Jni.get_static_field_obj(${align_cslot}u64, ${align_fslot}u64, \"androidx/compose/ui/Alignment\", \"Companion\", $align_comp_sig)?\n")
+        out.push("    let top = ns.android.runtime.Jni.call_obj(${align_comp_cslot}u64, ${align_top_mslot}u64, $align_comp_lit, ac, \"getTop\", $align_vert_sig, [])?\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${row_kt_cslot}u64, ${row_pol_mslot}u64, \"androidx/compose/foundation/layout/RowKt\", \"rowMeasurePolicy\", $row_pol_sig, [ns.android.runtime.JValue.from_obj(sb), ns.android.runtime.JValue.from_obj(top), ns.android.runtime.JValue.from_obj(c.raw), ns.android.runtime.JValue.from_i32(54i32)])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn row_spaced(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    spacing_dp: f32,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let arr = ns.android.runtime.Jni.get_static_field_obj(${arr_cslot}u64, ${arr_fslot}u64, \"androidx/compose/foundation/layout/Arrangement\", \"INSTANCE\", \"Landroidx/compose/foundation/layout/Arrangement;\")?\n")
+        out.push("    let sp = ns.android.runtime.Jni.call_obj(${arr_cslot}u64, ${spaced_mslot}u64, \"androidx/compose/foundation/layout/Arrangement\", arr, \"spacedBy-0680j_4\", $arr_spaced_sig, [ns.android.runtime.JValue.from_f32(spacing_dp)])?\n")
+        out.push("    let ac = ns.android.runtime.Jni.get_static_field_obj(${align_cslot}u64, ${align_fslot}u64, \"androidx/compose/ui/Alignment\", \"Companion\", $align_comp_sig)?\n")
+        out.push("    let top = ns.android.runtime.Jni.call_obj(${align_comp_cslot}u64, ${align_top_mslot}u64, $align_comp_lit, ac, \"getTop\", $align_vert_sig, [])?\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${row_kt_cslot}u64, ${row_pol_mslot}u64, \"androidx/compose/foundation/layout/RowKt\", \"rowMeasurePolicy\", $row_pol_sig, [ns.android.runtime.JValue.from_obj(sp), ns.android.runtime.JValue.from_obj(top), ns.android.runtime.JValue.from_obj(c.raw), ns.android.runtime.JValue.from_i32(0i32)])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn box_(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let ac = ns.android.runtime.Jni.get_static_field_obj(${align_cslot}u64, ${align_fslot}u64, \"androidx/compose/ui/Alignment\", \"Companion\", $align_comp_sig)?\n")
+        out.push("    let ts = ns.android.runtime.Jni.call_obj(${align_comp_cslot}u64, ${align_ts_mslot}u64, $align_comp_lit, ac, \"getTopStart\", \"()Landroidx/compose/ui/Alignment;\", [])?\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${box_kt_cslot}u64, ${box_mp_mslot}u64, \"androidx/compose/foundation/layout/BoxKt\", \"maybeCachedBoxMeasurePolicy\", \"(Landroidx/compose/ui/Alignment;Z)Landroidx/compose/ui/layout/MeasurePolicy;\", [ns.android.runtime.JValue.from_obj(ts), ns.android.runtime.JValue.from_bool(false)])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn box_centered(\n")
+        out.push("    modifier: androidx.compose.ui.Modifier,\n")
+        out.push("    body: () -> () fails E,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+        out.push("    let c = Scope.composer()\n")
+        out.push("    let ac = ns.android.runtime.Jni.get_static_field_obj(${align_cslot}u64, ${align_fslot}u64, \"androidx/compose/ui/Alignment\", \"Companion\", $align_comp_sig)?\n")
+        out.push("    let ctr = ns.android.runtime.Jni.call_obj(${align_comp_cslot}u64, ${align_ctr_mslot}u64, $align_comp_lit, ac, \"getCenter\", \"()Landroidx/compose/ui/Alignment;\", [])?\n")
+        out.push("    let mp_raw = ns.android.runtime.Jni.call_static_obj(${box_kt_cslot}u64, ${box_mp_mslot}u64, \"androidx/compose/foundation/layout/BoxKt\", \"maybeCachedBoxMeasurePolicy\", \"(Landroidx/compose/ui/Alignment;Z)Landroidx/compose/ui/layout/MeasurePolicy;\", [ns.android.runtime.JValue.from_obj(ctr), ns.android.runtime.JValue.from_bool(false)])?\n")
+        out.push("    c.start_layout_node(modifier, androidx.compose.ui.layout.MeasurePolicy.from_raw(mp_raw))?\n")
+        out.push("    body()?\n")
+        out.push("    c.end_node()?\n")
+        out.push("}\n\n")
+
+        if has_mod {
+            let rnd_cslot = alloc.class_slot("androidx/compose/foundation/shape/RoundedCornerShapeKt")
+            let rnd_mslot = alloc.member_slot()
+            let bg_cslot = alloc.class_slot("androidx/compose/foundation/BackgroundKt")
+            let bg_mslot = alloc.member_slot()
+            let pad_cslot = alloc.class_slot("androidx/compose/foundation/layout/PaddingKt")
+            let pad_mslot = alloc.member_slot()
+            let rect_cslot = alloc.class_slot("androidx/compose/ui/graphics/RectangleShapeKt")
+            let rect_mslot = alloc.member_slot()
+            let sz_cslot = alloc.class_slot("androidx/compose/foundation/layout/SizeKt")
+            let fw_mslot = alloc.member_slot()
+            let fh_mslot = alloc.member_slot()
+
+            out.push("pub fn card(\n")
+            out.push("    modifier: androidx.compose.ui.Modifier,\n")
+            out.push("    bg_color: i64,\n")
+            out.push("    corner_dp: f32,\n")
+            out.push("    pad_h: f32,\n")
+            out.push("    pad_v: f32,\n")
+            out.push("    body: () -> () fails E,\n")
+            out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError, E } {\n")
+            out.push("    let shape = ns.android.runtime.Jni.call_static_obj(${rnd_cslot}u64, ${rnd_mslot}u64, \"androidx/compose/foundation/shape/RoundedCornerShapeKt\", \"RoundedCornerShape-0680j_4\", \"(F)Landroidx/compose/foundation/shape/RoundedCornerShape;\", [ns.android.runtime.JValue.from_f32(corner_dp)])?\n")
+            out.push("    let m1 = ns.android.runtime.Jni.call_static_obj(${bg_cslot}u64, ${bg_mslot}u64, \"androidx/compose/foundation/BackgroundKt\", \"background-bw27NRU\", \"(Landroidx/compose/ui/Modifier;JLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(modifier.raw), ns.android.runtime.JValue.from_i64(bg_color), ns.android.runtime.JValue.from_obj(shape)])?\n")
+            out.push("    let m2 = ns.android.runtime.Jni.call_static_obj(${pad_cslot}u64, ${pad_mslot}u64, \"androidx/compose/foundation/layout/PaddingKt\", \"padding-VpY3zN4\", \"(Landroidx/compose/ui/Modifier;FF)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(m1), ns.android.runtime.JValue.from_f32(pad_h), ns.android.runtime.JValue.from_f32(pad_v)])?\n")
+            out.push("    column(androidx.compose.ui.Modifier.from_raw(m2), body)?\n")
+            out.push("}\n\n")
+
+            out.push("pub fn divider(color: i64, thickness_dp: f32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let base = androidx.compose.ui.Modifier.empty()?\n")
+            out.push("    let m1 = ns.android.runtime.Jni.call_static_obj(${sz_cslot}u64, ${fw_mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", \"fillMaxWidth\", \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(base.raw), ns.android.runtime.JValue.from_f32(1.0f32)])?\n")
+            out.push("    let m2 = ns.android.runtime.Jni.call_static_obj(${sz_cslot}u64, ${fh_mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", \"height-3ABfNKs\", \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(m1), ns.android.runtime.JValue.from_f32(thickness_dp)])?\n")
+            out.push("    let shape = ns.android.runtime.Jni.call_static_obj(${rect_cslot}u64, ${rect_mslot}u64, \"androidx/compose/ui/graphics/RectangleShapeKt\", \"getRectangleShape\", \"()Landroidx/compose/ui/graphics/Shape;\", [])?\n")
+            out.push("    let m3 = ns.android.runtime.Jni.call_static_obj(${bg_cslot}u64, ${bg_mslot}u64, \"androidx/compose/foundation/BackgroundKt\", \"background-bw27NRU\", \"(Landroidx/compose/ui/Modifier;JLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(m2), ns.android.runtime.JValue.from_i64(color), ns.android.runtime.JValue.from_obj(shape)])?\n")
+            out.push("    box_(androidx.compose.ui.Modifier.from_raw(m3)) {}?\n")
+            out.push("}\n\n")
+        }
+    }
+
+    if is_full_class(classes, "androidx/compose/material3/TextKt") {
+        out.push("pub fn text(value: str, color: i64, size_sp: f32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.material3.TextKt.text(value, androidx.compose.material3.TextOpts { color: .Some(color), font_size: .Some(sp(size_sp)) }, Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn text_changed(value: str, color: i64, size_sp: f32, changed: i32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.material3.TextKt.text(value, androidx.compose.material3.TextOpts { color: .Some(color), font_size: .Some(sp(size_sp)), _changed: changed }, Scope.composer())?\n")
+        out.push("}\n")
+        if is_bound_class(classes, "androidx/compose/ui/Modifier") {
+            out.push("pub fn text_mod(value: str, modifier: androidx.compose.ui.Modifier, color: i64, size_sp: f32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    androidx.compose.material3.TextKt.text(value, androidx.compose.material3.TextOpts { modifier: .Some(modifier), color: .Some(color), font_size: .Some(sp(size_sp)) }, Scope.composer())?\n")
+            out.push("}\n")
+        }
+        if has_layout_node && has_mod {
+            let rnd_cslot = alloc.class_slot("androidx/compose/foundation/shape/RoundedCornerShapeKt")
+            let rnd_mslot = alloc.member_slot()
+            let bg_cslot = alloc.class_slot("androidx/compose/foundation/BackgroundKt")
+            let bg_mslot = alloc.member_slot()
+            let cl_cslot = alloc.class_slot("androidx/compose/foundation/ClickableKt")
+            let cl_mslot = alloc.member_slot()
+            let pad_cslot = alloc.class_slot("androidx/compose/foundation/layout/PaddingKt")
+            let pad_mslot = alloc.member_slot()
+            out.push("pub fn button(label: str, bg_color: i64, text_color: i64, on_click: kotlin.jvm.functions.Function0) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let base = androidx.compose.ui.Modifier.empty()?\n")
+            out.push("    let shape = ns.android.runtime.Jni.call_static_obj(${rnd_cslot}u64, ${rnd_mslot}u64, \"androidx/compose/foundation/shape/RoundedCornerShapeKt\", \"RoundedCornerShape-0680j_4\", \"(F)Landroidx/compose/foundation/shape/RoundedCornerShape;\", [ns.android.runtime.JValue.from_f32(4.0f32)])?\n")
+            out.push("    let m1 = ns.android.runtime.Jni.call_static_obj(${bg_cslot}u64, ${bg_mslot}u64, \"androidx/compose/foundation/BackgroundKt\", \"background-bw27NRU\", \"(Landroidx/compose/ui/Modifier;JLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(base.raw), ns.android.runtime.JValue.from_i64(bg_color), ns.android.runtime.JValue.from_obj(shape)])?\n")
+            out.push("    let m2 = ns.android.runtime.Jni.call_static_obj(${cl_cslot}u64, ${cl_mslot}u64, \"androidx/compose/foundation/ClickableKt\", \"clickable-XHw0xAI\", \"(Landroidx/compose/ui/Modifier;ZLjava/lang/String;Landroidx/compose/ui/semantics/Role;Lkotlin/jvm/functions/Function0;)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(m1), ns.android.runtime.JValue.from_bool(true), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_obj(0u64), ns.android.runtime.JValue.from_obj(on_click.raw)])?\n")
+            out.push("    let m3 = ns.android.runtime.Jni.call_static_obj(${pad_cslot}u64, ${pad_mslot}u64, \"androidx/compose/foundation/layout/PaddingKt\", \"padding-VpY3zN4\", \"(Landroidx/compose/ui/Modifier;FF)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(m2), ns.android.runtime.JValue.from_f32(14.0f32), ns.android.runtime.JValue.from_f32(10.0f32)])?\n")
+            out.push("    box_(androidx.compose.ui.Modifier.from_raw(m3)) {\n")
+            out.push("        text(label, text_color, 12.0f32)?\n")
+            out.push("    }?\n")
+            out.push("}\n")
+        }
+        out.push("\n")
+    }
+
+    if is_full_class(classes, "androidx/compose/foundation/layout/SpacerKt") && has_mod {
+        let size_cslot = alloc.class_slot("androidx/compose/foundation/layout/SizeKt")
+        let h_mslot = alloc.member_slot()
+        let w_mslot = alloc.member_slot()
+        out.push("pub fn spacer(dp: f32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let base = androidx.compose.ui.Modifier.empty()?\n")
+        out.push("    let m = ns.android.runtime.Jni.call_static_obj(${size_cslot}u64, ${h_mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", \"height-3ABfNKs\", \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(base.raw), ns.android.runtime.JValue.from_f32(dp)])?\n")
+        out.push("    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.ui.Modifier.from_raw(m), Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn spacer_h(dp: f32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    spacer(dp)?\n")
+        out.push("}\n")
+        out.push("pub fn spacer_w(dp: f32) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let base = androidx.compose.ui.Modifier.empty()?\n")
+        out.push("    let m = ns.android.runtime.Jni.call_static_obj(${size_cslot}u64, ${w_mslot}u64, \"androidx/compose/foundation/layout/SizeKt\", \"width-3ABfNKs\", \"(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\", [ns.android.runtime.JValue.from_obj(base.raw), ns.android.runtime.JValue.from_f32(dp)])?\n")
+        out.push("    androidx.compose.foundation.layout.SpacerKt.spacer(androidx.compose.ui.Modifier.from_raw(m), Scope.composer())?\n")
+        out.push("}\n\n")
+    }
+
+    if is_full_class(classes, "androidx/compose/foundation/ScrollKt") &&
+        is_bound_class(classes, "androidx/compose/foundation/ScrollState") {
+        out.push("pub fn remember_scroll() -> androidx.compose.foundation.ScrollState needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.foundation.ScrollKt.remember_scroll_state(androidx.compose.foundation.RememberScrollStateOpts.default(), Scope.composer())?\n")
+        out.push("}\n\n")
+    }
+
+    if is_full_class(classes, "androidx/compose/ui/viewinterop/AndroidView_androidKt") &&
+        is_bound_class(classes, "kotlin/jvm/functions/Function1") &&
+        is_bound_class(classes, "androidx/compose/ui/Modifier") {
+        out.push("pub fn android_view(factory: kotlin.jvm.functions.Function1, modifier: androidx.compose.ui.Modifier) needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    androidx.compose.ui.viewinterop.AndroidView_androidKt.android_view(factory, androidx.compose.ui.viewinterop.AndroidViewOpts { modifier: .Some(modifier) }, Scope.composer())?\n")
+        out.push("}\n\n")
+    }
 }
 
 priv fn emit_keep_rules(classes: Map<str, BindingEntry>) -> str {
@@ -2030,12 +3139,19 @@ priv fn resolve_override(
     base_id: u32,
     base_java: str,
     is_interface: bool,
+    extra_iface_ids: Vec<u32>,
     move ov: OverrideSpec,
     move native_name: str,
 ) -> ResolvedOverride fails { BindgenError } {
     let search_ids: Vec<u32> = [base_id]
     for sup in m.class_supertypes(base_id) {
         search_ids.push(sup)
+    }
+    for eid in extra_iface_ids {
+        search_ids.push(eid)
+        for sup in m.class_supertypes(eid) {
+            search_ids.push(sup)
+        }
     }
 
     let candidates: Vec<ns.android.metadata.MethodInfo> = []
@@ -2046,8 +3162,36 @@ priv fn resolve_override(
                 continue
             }
             let matches = match ov.explicit_java_sig {
-                .Some(wanted) => "${info.name}${info.jni_signature}" == wanted,
-                .None => method_name(info.name) == ov.blood_method,
+                .Some(wanted) => {
+                    if wanted.contains("(") {
+                        "${info.name}${info.jni_signature}" == wanted
+                    } else if info.name == wanted {
+                        true
+                    } else if info.name.contains("-") {
+                        let dash = std.text.find(info.name, "-") catch { NotFound => info.name.len() }
+                        let base: view str = info.name[0..dash]
+                        base.to_owned() == wanted
+                    } else {
+                        false
+                    }
+                }
+                .None => {
+                    if method_name(info.name) == ov.blood_method {
+                        true
+                    } else if info.name.contains("-") {
+                        let dash = std.text.find(info.name, "-") catch { NotFound => info.name.len() }
+                        let base: view str = info.name[0..dash]
+                        if method_name(base.to_owned()) == ov.blood_method {
+                            true
+                        } else if m.kotlin_alias(cid, info.name, info.jni_signature) is .Some(ka) {
+                            method_name(ka.kotlin_name) == ov.blood_method
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                }
             }
             if !matches {
                 continue
@@ -2193,13 +3337,25 @@ priv fn resolve_extended(
                 }
             }
         }
+        let extra_iface_ids: Vec<u32> = []
+        let extra_iface_jnis: Vec<str> = []
+        for iface in ext.extra_interfaces {
+            let icid = m.find_class(iface) ?? {
+                fail .ClassNotFound { name: iface.clone() }
+            }
+            if !m.class_is_interface(icid) {
+                fail .OverrideError { message: "`${m.class_java_name(icid)}` in `@java.implements` is not an interface" }
+            }
+            extra_iface_ids.push(icid)
+            extra_iface_jnis.push(m.class_jni_name(icid))
+        }
         let next_native = 0u64
         let r_ovs: Vec<ResolvedOverride> = []
         let m_ovs: Vec<ns.sbg.OverriddenMethod> = []
         for ov in ext.overrides {
             let native_name = "n$next_native"
             next_native += 1u64
-            let r = resolve_override(m, base_id, ext.base_java, is_iface, ov.clone(), move native_name)?
+            let r = resolve_override(m, base_id, ext.base_java, is_iface, extra_iface_ids, ov.clone(), move native_name)?
             m_ovs.push(ns.sbg.OverriddenMethod {
                 name: r.method.name.clone(),
                 signature: r.method.signature.clone(),
@@ -2216,6 +3372,7 @@ priv fn resolve_extended(
             blood_type: ext.blood_type.clone(),
             base: base_jni.clone(),
             is_interface: is_iface,
+            extra_interfaces: move extra_iface_jnis,
             proxy: proxy.clone(),
             constructors: move ctors,
             methods: move m_ovs,
@@ -2226,12 +3383,15 @@ priv fn resolve_extended(
                 blood_namespace: ext.blood_namespace.clone(),
                 blood_type: ext.blood_type.clone(),
                 base_java: ext.base_java.clone(),
+                extra_interfaces: ext.extra_interfaces.clone(),
                 is_lambda: ext.is_lambda,
+                is_compose_restart: ext.is_compose_restart,
                 has_default: ext.has_default,
                 has_on_release: ext.has_on_release,
                 on_release_mut: ext.on_release_mut,
                 on_release_needs_jni: ext.on_release_needs_jni,
                 ref_fields: ext.ref_fields.clone(),
+                all_fields: ext.all_fields.clone(),
                 overrides: [],
             },
             base_jni: move base_jni,
@@ -2556,6 +3716,7 @@ priv fn emit_direct_callback(
     rc: ResolvedClass,
     rov: ResolvedOverride,
     single_class: bool,
+    has_composer: bool,
     mut alloc: SlotAlloc,
 ) {
     let export_sym = ns.sbg.jni_export_name(rc.proxy, rov.method.native_name)
@@ -2639,7 +3800,22 @@ priv fn emit_direct_callback(
     }
     let ty_path = qual_ext_type(app_ns, rc.spec)
     let q_suffix = if rov.spec.has_fails { "?" } else { "" }
-    let call = "$ty_path.${rov.spec.blood_method}(${std.text.join(call_args, ", ")})$q_suffix"
+    let raw_call = "$ty_path.${rov.spec.blood_method}(${std.text.join(call_args, ", ")})$q_suffix"
+    let composer_arg: Option<str> = if has_composer && rov.spec.lambda_composable && !rc.spec.is_compose_restart {
+        for i in 0..blood_param_count {
+            if is_composer_type_str(rov.spec.params[i].type_str) {
+                break .Some("a_$i")
+            }
+        } else {
+            .None
+        }
+    } else {
+        .None
+    }
+    let call = match composer_arg {
+        .Some(ca) => "provide { compose.Scope.Live($ca, 0i32) } { $raw_call }",
+        .None => raw_call,
+    }
 
     if rov.spec.has_fails {
         out.push("                                let res: Result<$call_ret_ty, ns.android.runtime.JavaError> = try {\n")
@@ -2857,11 +4033,229 @@ priv fn emit_init_cache(alloc: SlotAlloc) -> str {
     out
 }
 
+priv fn compose_fnv1a_key(seed: str) -> i32 {
+    let bytes = std.bytes.of_str(seed)
+    let h: u64 = 0x811C9DC5u64
+    for i in 0..bytes.len() {
+        h = ((h ^ bytes[i].to_u64()) * 16777619u64) & 0xFFFF_FFFFu64
+    }
+    if h == 0u64 {
+        h = 0x424C4401u64
+    }
+    h.to_u32().to_i32()
+}
+
+priv fn emit_compose_field_changed_expr(
+    mut out: str,
+    m: ns.android.metadata.Metadata,
+    indent: str,
+    idx: u64,
+    fld: ComposeField,
+    mut alloc: SlotAlloc,
+) -> bool {
+    let _ = alloc
+    let t = fld.type_str.trim()
+    let f = fld.name
+    if t == "i32" {
+        out.push("${indent}let _ch_$idx = c.changed_int(me.$f)?\n")
+        true
+    } else if t == "i64" {
+        out.push("${indent}let _ch_$idx = c.changed_long(me.$f)?\n")
+        true
+    } else if t == "u64" {
+        out.push("${indent}let _ch_$idx = c.changed_long(me.$f.to_i64())?\n")
+        true
+    } else if t == "f32" {
+        out.push("${indent}let _ch_$idx = c.changed_float(me.$f)?\n")
+        true
+    } else if t == "f64" {
+        out.push("${indent}let _ch_$idx = c.changed_double(me.$f)?\n")
+        true
+    } else if t == "bool" {
+        out.push("${indent}let _ch_$idx = c.changed_boolean(me.$f)?\n")
+        true
+    } else if t == "i16" {
+        out.push("${indent}let _ch_$idx = c.changed_short(me.$f)?\n")
+        true
+    } else if t == "i8" {
+        out.push("${indent}let _ch_$idx = c.changed_byte(me.$f)?\n")
+        true
+    } else if t == "u16" {
+        out.push("${indent}let _ch_$idx = c.changed_char(me.$f)?\n")
+        true
+    } else if t == "str" {
+        out.push("${indent}let _ch_s_$idx = ns.android.runtime.Jni.new_string(me.$f)?\n")
+        out.push("${indent}let _ch_$idx = c.changed_object(ns.android.runtime.JavaObject.from_raw(_ch_s_$idx))?\n")
+        out.push("${indent}ns.android.runtime.Jni.delete_local_ref(_ch_s_$idx)\n")
+        true
+    } else if t == "ns.android.runtime.JavaObject" || t == "JavaObject" {
+        out.push("${indent}let _ch_$idx = c.changed_instance(me.$f)?\n")
+        true
+    } else {
+        let java_cand = t.replace("._.", ".").replace("_.", ".")
+        let resolved_cid = m.find_class(java_cand)
+        match resolved_cid {
+            .Some(cid) => {
+                if m.class_is_compose_stable(cid) {
+                    out.push("${indent}let _ch_$idx = c.changed_object(me.$f.as_object())?\n")
+                } else {
+                    out.push("${indent}let _ch_$idx = c.changed_instance(me.$f.as_object())?\n")
+                }
+                true
+            }
+            .None => false,
+        }
+    }
+}
+
+priv fn emit_compose_components(
+    mut out: str,
+    m: ns.android.metadata.Metadata,
+    app_ns: str,
+    components: Vec<ComposeComponentSpec>,
+    mut alloc: SlotAlloc,
+) {
+    for comp in components {
+        let ty = comp.blood_type
+        let qtype = if comp.blood_namespace.is_empty() || comp.blood_namespace == app_ns {
+            ty.clone()
+        } else {
+            "${comp.blood_namespace}.$ty"
+        }
+        let restart_ty = "${ty}_NsRestart"
+        let key = compose_fnv1a_key("${comp.blood_namespace}.$ty")
+
+        out.push("pub struct $restart_ty {\n")
+        out.push("    pub payload: $qtype,\n")
+        out.push("    pub changed: i32,\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $restart_ty.call(\n")
+        out.push("    me: $restart_ty,\n")
+        out.push("    this: kotlin.jvm.functions.Function2,\n")
+        out.push("    composer: androidx.compose.runtime.Composer,\n")
+        out.push(") needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let next_changed = ns.android.runtime.compose_update_changed_flags(me.changed | 1i32)\n")
+        out.push("    if $qtype.compose_impl(me.payload, composer, next_changed)? is .Some(scope) {\n")
+        out.push("        scope.update_scope(this)?\n")
+        out.push("    }\n")
+        out.push("}\n\n")
+
+        out.push("priv fn $qtype.compose_impl(\n")
+        let me_param = if comp.render_self_is_mut { "mut me: $qtype" } else { "me: $qtype" }
+        out.push("    $me_param,\n")
+        out.push("    composer: androidx.compose.runtime.Composer,\n")
+        out.push("    changed: i32,\n")
+        out.push(") -> Option<androidx.compose.runtime.ScopeUpdateScope> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    let c = composer.start_restart_group(${key}i32)?\n")
+        out.push("    let dirty = changed\n")
+
+        let n_checked = if comp.fields.len() > 10u64 { 10u64 } else { comp.fields.len() }
+        let same_mask: i32 = 0i32
+        let static_mask: i32 = 0i32
+        let all_skippable = comp.fields.len() <= 10u64
+        for idx in 0..n_checked {
+            let shift = idx.to_i32() * 3i32 + 1i32
+            let same_b = 1i32 << shift
+            let diff_b = 2i32 << shift
+            let unc_m = 3i32 << shift
+            same_mask = same_mask | same_b
+            static_mask = static_mask | unc_m
+            out.push("    if (changed & ${unc_m}i32) == 0i32 {\n")
+            let ok = emit_compose_field_changed_expr(mut out, m, "        ", idx, comp.fields[idx], mut alloc)
+            if ok {
+                out.push("        dirty = dirty | (if _ch_$idx { ${diff_b}i32 } else { ${same_b}i32 })\n")
+            } else {
+                all_skippable = false
+                out.push("        dirty = dirty | ${diff_b}i32\n")
+            }
+            out.push("    }\n")
+        }
+
+        let check_mask = 1i32 | same_mask
+        let render_self = if comp.render_self_is_mut { "mut me" } else { "me" }
+        let render_q = if comp.render_has_fails { "?" } else { "" }
+        let render_expr = if comp.render_has_changed {
+            "$qtype.render($render_self, c, dirty)$render_q"
+        } else if comp.render_takes_composer {
+            "$qtype.render($render_self, c)$render_q"
+        } else {
+            "$qtype.render($render_self)$render_q"
+        }
+        let render_call = "provide { compose.Scope.Live(c, dirty) } { $render_expr }"
+
+        if all_skippable {
+            out.push("    if (dirty & ${check_mask}i32) == ${same_mask}i32 && c.get_skipping()? {\n")
+            out.push("        c.skip_to_group_end()?\n")
+            out.push("    } else {\n")
+            out.push("        $render_call\n")
+            out.push("    }\n")
+        } else {
+            out.push("    $render_call\n")
+        }
+        out.push("    c.try_end_restart_group()?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $qtype.compose(\n")
+        out.push("    move me: $qtype,\n")
+        out.push("    composer: androidx.compose.runtime.Composer,\n")
+        out.push("    changed: i32,\n")
+        out.push(") needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    if $qtype.compose_impl(me, composer, changed)? is .Some(scope) {\n")
+        out.push("        let restart = $restart_ty { payload: move me, changed }.into_java()?\n")
+        out.push("        scope.update_scope(restart)?\n")
+        out.push("    }\n")
+        out.push("}\n\n")
+
+        let static_call_bits = if all_skippable { static_mask } else { 0i32 }
+        out.push("pub fn $qtype.compose_static(\n")
+        out.push("    move me: $qtype,\n")
+        out.push("    composer: androidx.compose.runtime.Composer,\n")
+        out.push(") needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $qtype.compose(move me, composer, ${static_call_bits}i32)?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $qtype.compose_dynamic(\n")
+        out.push("    move me: $qtype,\n")
+        out.push("    composer: androidx.compose.runtime.Composer,\n")
+        out.push(") needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $qtype.compose(move me, composer, 0i32)?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $qtype.emit(\n")
+        out.push("    move me: $qtype,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $qtype.compose(move me, compose.Scope.composer(), 0i32)?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $qtype.emit_changed(\n")
+        out.push("    move me: $qtype,\n")
+        out.push("    changed: i32,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $qtype.compose(move me, compose.Scope.composer(), changed)?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $qtype.emit_static(\n")
+        out.push("    move me: $qtype,\n")
+        out.push(") needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $qtype.compose(move me, compose.Scope.composer(), ${static_call_bits}i32)?\n")
+        out.push("}\n\n")
+
+        out.push("pub fn $qtype.into_content(\n")
+        out.push("    move me: $qtype,\n")
+        out.push(") -> kotlin.jvm.functions.Function2 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $restart_ty { payload: move me, changed: 0i32 }.into_java()?\n")
+        out.push("}\n\n")
+    }
+}
+
 priv fn emit_dispatch(
     m: ns.android.metadata.Metadata,
+    classes: Map<str, BindingEntry>,
     src: SourceScan,
     resolved: Vec<ResolvedClass>,
     min_sdk: u32,
+    has_composer: bool,
     mut alloc: SlotAlloc,
 ) -> str {
     if resolved.is_empty() {
@@ -3003,11 +4397,68 @@ priv fn emit_dispatch(
     out.push("        }\n")
     out.push("    }\n")
     out.push("}\n\n")
+    let class_index = build_class_index(m)
+    let jfields_list: Vec<Vec<(str, str, bool)>> = []
+    for rc in resolved {
+        let jf: Vec<(str, str, bool)> = []
+        for fld in rc.spec.all_fields {
+            let (is_opt, inner) = unwrap_option_type(fld.type_str)
+            if inner == "WeakRef" || inner == "ns.android.runtime.WeakRef" ||
+               inner == "GlobalRef" || inner == "ns.android.runtime.GlobalRef" {
+                continue
+            }
+            if inner == "ns.android.runtime.JavaObject" || inner == "JavaObject" {
+                jf.push((fld.name.clone(), "ns.android.runtime.JavaObject", is_opt))
+            } else if class_index.contains(inner) {
+                jf.push((fld.name.clone(), inner.clone(), is_opt))
+            }
+        }
+        jfields_list.push(move jf)
+    }
+
+    for rci in 0..resolved.len() {
+        let rc = resolved[rci]
+        let jf = jfields_list[rci]
+        if jf.is_empty() {
+            continue
+        }
+        let bty = rc.spec.blood_type
+        let qtype = qual_ext_type(app_ns, rc.spec)
+        out.push("priv fn ns_pin_$bty(mut v: $qtype) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        for f in jf {
+            if f.2 {
+                out.push("    if v.${f.0} is .Some(o) && o.raw != 0u64 {\n")
+                out.push("        v.${f.0} = .Some(${f.1}.from_raw(ns.android.runtime.Jni.new_global_ref(o.raw)?.raw))\n")
+                out.push("    }\n")
+            } else {
+                out.push("    if v.${f.0}.raw != 0u64 {\n")
+                out.push("        v.${f.0} = ${f.1}.from_raw(ns.android.runtime.Jni.new_global_ref(v.${f.0}.raw)?.raw)\n")
+                out.push("    }\n")
+            }
+        }
+        out.push("}\n\n")
+        out.push("priv fn ns_unpin_$bty(v: $qtype) needs { ns.android.runtime.Jni } {\n")
+        for f in jf {
+            if f.2 {
+                out.push("    if v.${f.0} is .Some(o) && o.raw != 0u64 {\n")
+                out.push("        ns.android.runtime.Jni.delete_global_ref(ns.android.runtime.GlobalRef { raw: o.raw })\n")
+                out.push("    }\n")
+            } else {
+                out.push("    if v.${f.0}.raw != 0u64 {\n")
+                out.push("        ns.android.runtime.Jni.delete_global_ref(ns.android.runtime.GlobalRef { raw: v.${f.0}.raw })\n")
+                out.push("    }\n")
+            }
+        }
+        out.push("}\n\n")
+    }
+
     out.push("priv fn ns_cleanup_instance(move instance: NsProxyInstance) needs { ns.android.runtime.Jni } {\n")
     out.push("    match move instance {\n")
-    for rc in resolved {
+    for rci in 0..resolved.len() {
+        let rc = resolved[rci]
+        let jf = jfields_list[rci]
         let qtype = qual_ext_type(app_ns, rc.spec)
-        let needs_value = rc.spec.has_on_release || !rc.spec.ref_fields.is_empty()
+        let needs_value = rc.spec.has_on_release || !rc.spec.ref_fields.is_empty() || !jf.is_empty()
         if needs_value {
             out.push("        .${rc.spec.blood_type} { value: v, this_weak: w } => {\n")
             if rc.spec.has_on_release {
@@ -3022,6 +4473,9 @@ priv fn emit_dispatch(
                     .OptionGlobal => out.push("            if v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_global_ref(r) }\n"),
                 }
             }
+            if !jf.is_empty() {
+                out.push("            ns_unpin_${rc.spec.blood_type}(v)\n")
+            }
             out.push("            ns.android.runtime.Jni.delete_weak_ref(w)\n")
             out.push("        }\n")
         } else {
@@ -3033,10 +4487,15 @@ priv fn emit_dispatch(
     out.push("    }\n")
     out.push("}\n\n")
 
-    for rc in resolved {
+    for rci in 0..resolved.len() {
+        let rc = resolved[rci]
+        let jf = jfields_list[rci]
+        let has_pins = !jf.is_empty()
+        let bty = rc.spec.blood_type
         let qtype = qual_ext_type(app_ns, rc.spec)
         let base_path = full_blood_path(rc.base_jni)
         let proxy_lit = blood_str_literal(rc.proxy)
+        let has_remember = has_composer && rc.has_no_arg_ctor && rc.spec.is_lambda && !rc.spec.is_compose_restart
         let ctor_variants: Vec<(str, str, str, str)> = []
         if rc.has_no_arg_ctor {
             ctor_variants.push(("into_java", "", "\"()V\"", "[]"))
@@ -3047,7 +4506,18 @@ priv fn emit_dispatch(
         for cv in ctor_variants {
             let cslot = alloc.class_slot(rc.proxy)
             let mslot = alloc.member_slot()
-            out.push("pub fn $qtype.${cv.0}(move item: $qtype${cv.1}) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            let split_pinned = has_pins && has_remember && cv.0 == "into_java"
+            if split_pinned {
+                out.push("priv fn ns_into_java_$bty(move item: $qtype, do_pin: bool) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+                out.push("    let item = move item\n")
+                out.push("    if do_pin { ns_pin_$bty(mut item)? }\n")
+            } else {
+                out.push("pub fn $qtype.${cv.0}(move item: $qtype${cv.1}) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+                if has_pins {
+                    out.push("    let item = move item\n")
+                    out.push("    ns_pin_$bty(mut item)?\n")
+                }
+            }
             out.push("    let slot = std.sync.Shared.new_mutex(NsInstanceSlot {\n")
             out.push("        inner: .Some(NsProxyInstance.${rc.spec.blood_type} { value: move item, this_weak: ns.android.runtime.WeakRef { raw: 0u64 } }),\n")
             out.push("        released: false,\n")
@@ -3085,7 +4555,121 @@ priv fn emit_dispatch(
             out.push("        }\n")
             out.push("    }\n")
             out.push("}\n\n")
+            if split_pinned {
+                out.push("pub fn $qtype.into_java(move item: $qtype) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+                out.push("    ns_into_java_$bty(move item, true)?\n")
+                out.push("}\n\n")
+            }
         }
+
+        if has_remember {
+            let cslot = alloc.class_slot(rc.proxy)
+            let h_mslot = alloc.member_slot()
+            let multi_cls = resolved.len() > 1u64
+            let upd_fails = if has_pins { " fails { ns.android.runtime.JavaError }" } else { "" }
+            let upd_q = if has_pins { "?" } else { "" }
+            out.push("priv fn ns_update_slot_$bty(handle: u64, move new_val: $qtype) -> Option<$qtype> needs { ns.android.runtime.Jni }$upd_fails {\n")
+            if has_pins {
+                out.push("    let new_val = move new_val\n")
+                out.push("    ns_pin_$bty(mut new_val)?\n")
+            }
+            out.push("    let slot = match move ns_share_slot(handle) {\n")
+            out.push("        .Some(s) => s\n")
+            out.push("        .None => return .Some(move new_val)\n")
+            out.push("    }\n")
+            out.push("    defer std.sync.Shared.release_mutex(move slot)\n")
+            out.push("    let res: Result<$qtype, $qtype> = std.sync.Shared.with_mutex(slot) { st =>\n")
+            out.push("        if st.released {\n")
+            out.push("            Result.Err(move new_val)\n")
+            out.push("        } else {\n")
+            out.push("            match move std.mem.replace<Option<NsProxyInstance>>(mut st.inner, .None) {\n")
+            out.push("                .Some(.$bty { value: old_v, this_weak: w }) => {\n")
+            out.push("                    st.inner = .Some(NsProxyInstance.$bty { value: move new_val, this_weak: w })\n")
+            out.push("                    Result.Ok(move old_v)\n")
+            out.push("                }\n")
+            if multi_cls {
+                out.push("                .Some(other) => {\n")
+                out.push("                    st.inner = .Some(move other)\n")
+                out.push("                    Result.Err(move new_val)\n")
+                out.push("                }\n")
+            }
+            out.push("                .None => Result.Err(move new_val)\n")
+            out.push("            }\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("    match move res {\n")
+            out.push("        .Ok(old_v) => {\n")
+            if rc.spec.has_on_release {
+                let rel_arg = if rc.spec.on_release_mut { "mut old_v" } else { "old_v" }
+                out.push("            $qtype.on_release($rel_arg)\n")
+            }
+            for rf in rc.spec.ref_fields {
+                match rf.kind {
+                    .Weak => out.push("            ns.android.runtime.Jni.delete_weak_ref(old_v.${rf.name})\n"),
+                    .Global => out.push("            ns.android.runtime.Jni.delete_global_ref(old_v.${rf.name})\n"),
+                    .OptionWeak => out.push("            if old_v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_weak_ref(r) }\n"),
+                    .OptionGlobal => out.push("            if old_v.${rf.name} is .Some(r) { ns.android.runtime.Jni.delete_global_ref(r) }\n"),
+                }
+            }
+            if has_pins {
+                out.push("            ns_unpin_$bty(old_v)\n")
+            }
+            out.push("            let _ = move old_v\n")
+            out.push("            .None\n")
+            out.push("        }\n")
+            out.push("        .Err(rejected) => .Some(move rejected)\n")
+            out.push("    }\n")
+            out.push("}\n\n")
+
+            out.push("pub fn $qtype.remember(move item: $qtype, composer: androidx.compose.runtime.Composer) -> $base_path needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    let prev = composer.remembered_value()?\n")
+            out.push("    let empty = androidx.compose.runtime.Composer.Companion()?.get_empty()?\n")
+            out.push("    if prev.raw == 0u64 || ns.android.runtime.Jni.is_same_object(prev.raw, empty.raw)? {\n")
+            out.push("        let fresh = $qtype.into_java(move item)?\n")
+            out.push("        composer.update_remembered_value(fresh.as_object())?\n")
+            out.push("        fresh\n")
+            out.push("    } else {\n")
+            out.push("        let handle = ns.android.runtime.Jni.call_i64(${cslot}u64, ${h_mslot}u64, $proxy_lit, prev.raw, \"__bloodHandle\", \"()J\", [])?\n")
+            out.push("        match move ns_update_slot_$bty(handle.to_u64(), move item)$upd_q {\n")
+            out.push("            .None => $base_path.from_raw(prev.raw)\n")
+            out.push("            .Some(returned_item) => {\n")
+            if has_pins {
+                out.push("                let fresh = ns_into_java_$bty(move returned_item, false)?\n")
+            } else {
+                out.push("                let fresh = $qtype.into_java(move returned_item)?\n")
+            }
+            out.push("                composer.update_remembered_value(fresh.as_object())?\n")
+            out.push("                fresh\n")
+            out.push("            }\n")
+            out.push("        }\n")
+            out.push("    }\n")
+            out.push("}\n\n")
+            out.push("pub fn $qtype.remember_ui(move item: $qtype) -> $base_path needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+            out.push("    $qtype.remember(move item, compose.Scope.composer())?\n")
+            out.push("}\n\n")
+        }
+    }
+
+    if src.has_int_action {
+        out.push("pub struct NsIntAction {\n")
+        out.push("    pub target: androidx.compose.runtime.MutableIntState,\n")
+        out.push("    pub op: i32,\n")
+        out.push("    pub arg: i32,\n")
+        out.push("}\n\n")
+        out.push("pub fn NsIntAction.call(me: NsIntAction) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    if me.op == 0i32 {\n")
+        out.push("        me.target.set_int_value(me.target.get_int_value()? + me.arg)?\n")
+        out.push("    } else if me.op == 1i32 {\n")
+        out.push("        me.target.set_int_value(me.arg)?\n")
+        out.push("    } else {\n")
+        out.push("        let cur = me.target.get_int_value()?\n")
+        out.push("        me.target.set_int_value(if cur == 0i32 { 1i32 } else { 0i32 })?\n")
+        out.push("    }\n")
+        out.push("}\n\n")
+    }
+
+    if !src.compose_components.is_empty() {
+        emit_compose_components(mut out, m, app_ns, src.compose_components, mut alloc)
     }
 
     for rc in resolved {
@@ -3107,7 +4691,7 @@ priv fn emit_dispatch(
     let single_class = resolved.len() == 1
     for rc in resolved {
         for rov in rc.overrides {
-            emit_direct_callback(mut callbacks, app_ns, rc, rov, single_class, mut alloc)
+            emit_direct_callback(mut callbacks, app_ns, rc, rov, single_class, has_composer, mut alloc)
         }
     }
 
@@ -3216,6 +4800,25 @@ priv fn emit_dispatch(
     out.push("    }\n")
     out.push("}\n\n")
     out.push(callbacks)
+    if src.has_int_action {
+        let act_path = if app_ns.is_empty() { "NsIntAction" } else { "$app_ns.NsIntAction" }
+        out.push("\nnamespace compose\n\n")
+        out.push("pub fn inc(target: androidx.compose.runtime.MutableIntState) -> kotlin.jvm.functions.Function0 needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $act_path { target, op: 0i32, arg: 1i32 }.remember(Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn dec(target: androidx.compose.runtime.MutableIntState) -> kotlin.jvm.functions.Function0 needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $act_path { target, op: 0i32, arg: -1i32 }.remember(Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn add_int(target: androidx.compose.runtime.MutableIntState, delta: i32) -> kotlin.jvm.functions.Function0 needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $act_path { target, op: 0i32, arg: delta }.remember(Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn set_int(target: androidx.compose.runtime.MutableIntState, value: i32) -> kotlin.jvm.functions.Function0 needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $act_path { target, op: 1i32, arg: value }.remember(Scope.composer())?\n")
+        out.push("}\n")
+        out.push("pub fn toggle_int(target: androidx.compose.runtime.MutableIntState) -> kotlin.jvm.functions.Function0 needs { compose.Ui } fails { ns.android.runtime.JavaError } {\n")
+        out.push("    $act_path { target, op: 2i32, arg: 0i32 }.remember(Scope.composer())?\n")
+        out.push("}\n")
+    }
     out
 }
 
@@ -3236,8 +4839,10 @@ pub fn generate(
 
     let (resolved, manifest) = resolve_extended(m, src)?
     let alloc = SlotAlloc.new()
-    let bindings_blood = emit_bindings(m, classes, min_sdk, mut alloc)
-    let dispatch_blood = emit_dispatch(m, src, resolved, min_sdk, mut alloc)
+    let has_composer = is_full_class(classes, "androidx/compose/runtime/Composer") &&
+        is_bound_class(classes, "androidx/compose/runtime/Composer$$Companion")
+    let bindings_blood = emit_bindings(m, classes, src, min_sdk, mut alloc)
+    let dispatch_blood = emit_dispatch(m, classes, src, resolved, min_sdk, has_composer, mut alloc)
     GeneratedOutput {
         bindings_blood: move bindings_blood,
         dispatch_blood: move dispatch_blood,

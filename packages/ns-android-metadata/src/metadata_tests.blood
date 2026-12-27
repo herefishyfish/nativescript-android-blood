@@ -355,6 +355,10 @@ test "compose_facts_parse_and_lookup" {
     let tsv = "CF\tandroidx/compose/material3/TextKt\t1\tText--4IGK_g\t(Ljava/lang/String;Landroidx/compose/runtime/Composer;II)V\tText\t1\t1\t1\t0\ttext\n"
     tsv.push("CF\tandroidx/compose/material3/MaterialTheme\t0\tgetColorScheme\t(Landroidx/compose/runtime/Composer;I)Landroidx/compose/material3/ColorScheme;\tgetColorScheme\t0\t1\t0\t0\t\n")
     tsv.push("KA\tandroidx/compose/foundation/layout/PaddingKt\t1\tpadding-3ABfNKs\t(Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;\tpadding\n")
+    tsv.push("CS\tandroidx/compose/ui/Modifier\tSTABLE\t0\n")
+    tsv.push("CS\tandroidx/compose/foundation/shape/RoundedCornerShape\tIMMUTABLE\t0\n")
+    tsv.push("CS\tandroidx/compose/runtime/Recomposer\tINFERRED\t0\n")
+    tsv.push("CS\tandroidx/compose/runtime/MutableSlot\tINFERRED\t8\n")
     let cf = ComposeFacts.parse(tsv)?
 
     let text_fn = cf.compose_fn(
@@ -390,5 +394,13 @@ test "compose_facts_parse_and_lookup" {
 
     assert cf.compose_fn("androidx/compose/material3/TextKt", "Missing", "()V").is_none()
     assert cf.kotlin_alias("androidx/compose/foundation/layout/PaddingKt", "missing", "()V").is_none()
+
+    assert cf.class_stability("androidx/compose/ui/Modifier") == .Some(ComposeStability.Stable)
+    assert cf.class_stability("androidx/compose/foundation/shape/RoundedCornerShape") == .Some(ComposeStability.Immutable)
+    assert cf.class_stability("androidx/compose/runtime/Recomposer") == .Some(ComposeStability.Inferred { parameters: 0i32 })
+    assert cf.class_stability("androidx/compose/runtime/MutableSlot") == .Some(ComposeStability.Inferred { parameters: 8i32 })
+    assert (cf.class_stability("androidx/compose/runtime/Recomposer") ?? ComposeStability.Inferred { parameters: 1i32 }).is_stable()
+    assert !(cf.class_stability("androidx/compose/runtime/MutableSlot") ?? ComposeStability.Stable).is_stable()
+    assert cf.class_stability("java/lang/Object").is_none()
 }
 

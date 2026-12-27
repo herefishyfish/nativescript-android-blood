@@ -326,9 +326,29 @@ abstract class GenerateNsMetadata extends DefaultTask {
                     String[] metaXs = [''] as String[]
                     String[] metaPn = [''] as String[]
                     int[] metaXi = [0] as int[]
+                    String[] stabilityKind = [null] as String[]
+                    int[] stabilityParams = [0] as int[]
 
                     reader.accept(new ClassVisitor(Opcodes.ASM9) {
                         @Override AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                            if (desc == 'Landroidx/compose/runtime/Immutable;') {
+                                stabilityKind[0] = 'IMMUTABLE'
+                                return null
+                            }
+                            if (desc == 'Landroidx/compose/runtime/Stable;') {
+                                if (stabilityKind[0] == null) stabilityKind[0] = 'STABLE'
+                                return null
+                            }
+                            if (desc == 'Landroidx/compose/runtime/internal/StabilityInferred;') {
+                                if (stabilityKind[0] == null) stabilityKind[0] = 'INFERRED'
+                                return new AnnotationVisitor(Opcodes.ASM9) {
+                                    @Override void visit(String name, Object value) {
+                                        if (name == 'parameters' && value instanceof Number) {
+                                            stabilityParams[0] = ((Number) value).intValue()
+                                        }
+                                    }
+                                }
+                            }
                             if (desc != 'Lkotlin/Metadata;') return null
                             return new AnnotationVisitor(Opcodes.ASM9) {
                                 @Override void visit(String name, Object value) {
@@ -371,6 +391,10 @@ abstract class GenerateNsMetadata extends DefaultTask {
                             }
                         }
                     }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+
+                    if (stabilityKind[0] != null) {
+                        w.write("CS\t${reader.className}\t${stabilityKind[0]}\t${stabilityParams[0]}\n")
+                    }
 
                     if (metaKind[0] < 0) return
 
@@ -464,6 +488,23 @@ abstract class GenerateNsMetadata extends DefaultTask {
                                 w.write("KA\t${reader.className}\t${isStatic ? 1 : 0}\t${m.name}\t${m.desc}\t${kotlinName}\t${paramNames.join(',')}\n")
                             }
                         }
+                        boolean isStaticExt = (m.access & Opcodes.ACC_STATIC) != 0
+                        if (isStaticExt && !m.composableAnn && argDescs.size() >= 1 &&
+                                argDescs.get(0) == 'Landroidx/compose/ui/Modifier;' &&
+                                Type.getReturnType(m.desc).getDescriptor() == 'Landroidx/compose/ui/Modifier;') {
+                            def kmExt = matchKmFunction(kmFuncs, m.name, argDescs, false)
+                            if (kmExt != null && kmExt.getReceiverParameterType() != null) {
+                                def extNames = new ArrayList<String>()
+                                extNames.add('receiver')
+                                def vps = kmExt.getValueParameters()
+                                for (int i = 0; i < vps.size(); i++) {
+                                    if (i + 1 < argDescs.size()) {
+                                        extNames.add(vps.get(i).getName())
+                                    }
+                                }
+                                w.write("KE\t${reader.className}\t${m.name}\t${m.desc}\t${kmExt.getName()}\t${extNames.join(',')}\n")
+                            }
+                        }
                     }
                 }
             }
@@ -488,6 +529,7 @@ def localGenerator = providers.gradleProperty('nsMetadataGeneratorJar')
 
 def classJars = { config ->
     config.incoming.artifactView {
+        componentFilter { it instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
         attributes.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'android-classes-jar')
     }.files
 }

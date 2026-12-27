@@ -308,6 +308,80 @@ pub service Jni {
     fn get_object_array_element(arr: u64, index: i32) -> u64 fails { JavaError }
     fn throw_runtime_exception(message: str)
     fn set_pending_ptr(ptr: i64) fails { JavaError }
+    fn is_same_object(a: u64, b: u64) -> bool fails { JavaError }
+}
+
+/// Bit-exact port of Compose 1.7 `ComposableLambdaKt.bitsForSlot(bits, slot)`.
+pub fn compose_bits_for_slot(bits: i32, slot: i32) -> i32 {
+    let real_slot = slot % 10i32
+    bits << (real_slot * 3i32 + 1i32)
+}
+
+/// Bit-exact `sameBits(slot)` (`0b001 << (slot*3 + 1)`).
+pub fn compose_same_bits(slot: i32) -> i32 {
+    compose_bits_for_slot(1i32, slot)
+}
+
+/// Bit-exact `differentBits(slot)` (`0b010 << (slot*3 + 1)`).
+pub fn compose_different_bits(slot: i32) -> i32 {
+    compose_bits_for_slot(2i32, slot)
+}
+
+/// Bit-exact `staticBits(slot)` (`0b011 << (slot*3 + 1)`).
+pub fn compose_static_bits(slot: i32) -> i32 {
+    compose_bits_for_slot(3i32, slot)
+}
+
+/// Extracts the 3-bit stability/changed state for `from_slot` from a parent `$dirty` bitmask
+/// and shifts it into `to_slot` for forwarding to a child composable's `$changed` parameter.
+pub fn compose_forward_param(dirty: i32, from_slot: i32, to_slot: i32) -> i32 {
+    let from_shift = (from_slot % 10i32) * 3i32 + 1i32
+    let bits = (dirty >> from_shift) & 7i32
+    compose_bits_for_slot(bits, to_slot)
+}
+
+/// Bit-exact port of Compose 1.7 `RecomposeScopeImplKt.updateChangedFlags(flags)`.
+pub fn compose_update_changed_flags(flags: i32) -> i32 {
+    let f = flags.to_u32()
+    let low = f & 0x12492492u32
+    let high = f & 0x24924924u32
+    let rest = f & (0x36DB6DB6u32 ^ 0xFFFF_FFFFu32)
+    (rest | (low | (high >> 1u32)) | ((low << 1u32) & high)).to_i32()
+}
+
+/// Bit-exact zero-JNI packer for Compose `androidx.compose.ui.graphics.Color(argb)`.
+pub fn compose_color(argb: u32) -> i64 {
+    (argb.to_u64() << 32u64).to_i64()
+}
+
+/// Bit-exact zero-JNI packer for Compose `TextUnitKt.getSp(Float)` (`0x1_0000_0000L | floatBits`).
+pub fn compose_sp(v: f32) -> i64 {
+    (0x0000_0001_0000_0000u64 | std.f32.to_bits(v).to_u64()).to_i64()
+}
+
+/// Bit-exact zero-JNI packer for Compose `TextUnitKt.getEm(Float)` (`0x2_0000_0000L | floatBits`).
+pub fn compose_em(v: f32) -> i64 {
+    (0x0000_0002_0000_0000u64 | std.f32.to_bits(v).to_u64()).to_i64()
+}
+
+/// Bit-exact zero-JNI packer for Compose `Offset(x, y)` (`(xBits << 32) | yBits`).
+pub fn compose_offset(x: f32, y: f32) -> i64 {
+    ((std.f32.to_bits(x).to_u64() << 32u64) | std.f32.to_bits(y).to_u64()).to_i64()
+}
+
+/// Bit-exact zero-JNI packer for Compose `Size(width, height)` (`(wBits << 32) | hBits`).
+pub fn compose_size(w: f32, h: f32) -> i64 {
+    ((std.f32.to_bits(w).to_u64() << 32u64) | std.f32.to_bits(h).to_u64()).to_i64()
+}
+
+/// Zero-JNI unpacker for Compose `Size.width` / `Offset.x`.
+pub fn compose_size_width(packed: i64) -> f32 {
+    std.f32.from_bits((packed.to_u64() >> 32u64).to_u32())
+}
+
+/// Zero-JNI unpacker for Compose `Size.height` / `Offset.y`.
+pub fn compose_size_height(packed: i64) -> f32 {
+    std.f32.from_bits((packed.to_u64() & 0xFFFF_FFFFu64).to_u32())
 }
 
 pub fn WeakRef.is_null(w: WeakRef) -> bool { w.raw == 0 }
@@ -1166,5 +1240,11 @@ pub layer LiveJni(env_raw: u64, runtime_cls_raw: u64, cache: view std.sync.Share
         let (cls, mid) = resolve_cached_member(env_raw, runtime_cls_raw, cache, UNSLOTTED, UNSLOTTED, .StaticMethod, "com/tns/BloodRuntime", "setPendingPtr", "(J)V")?
         raw_call_void_a(env_raw, cls, mid, [JValue.from_i64(ptr)], SLOT_CALL_STATIC_VOID_METHOD_A)?
         check_exception(env_raw, cache)?
+    }
+
+    fn is_same_object(a: u64, b: u64) -> bool fails { JavaError } {
+        let same = raw_is_same_object(env_raw, a, b)?
+        check_exception(env_raw, cache)?
+        same
     }
 }

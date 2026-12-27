@@ -37,16 +37,36 @@ pub struct RefField {
     pub kind: RefFieldKind,
 }
 
+pub struct ComposeField {
+    pub name: str,
+    pub type_str: str,
+}
+
+pub struct ComposeComponentSpec {
+    pub blood_namespace: str,
+    pub blood_type: str,
+    pub fields: Vec<ComposeField>,
+    pub ref_fields: Vec<RefField>,
+    pub render_takes_composer: bool,
+    pub render_has_changed: bool,
+    pub render_has_fails: bool,
+    pub render_needs_jni: bool,
+    pub render_self_is_mut: bool,
+}
+
 pub struct ExtendedSpec {
     pub blood_namespace: str,
     pub blood_type: str,
     pub base_java: str,
+    pub extra_interfaces: Vec<str>,
     pub is_lambda: bool,
+    pub is_compose_restart: bool,
     pub has_default: bool,
     pub has_on_release: bool,
     pub on_release_mut: bool,
     pub on_release_needs_jni: bool,
     pub ref_fields: Vec<RefField>,
+    pub all_fields: Vec<ComposeField>,
     pub overrides: Vec<OverrideSpec>,
 }
 
@@ -55,6 +75,8 @@ pub struct SourceScan {
     pub dotted_paths: Vec<str>,
     pub identifiers: Set<str>,
     pub extended: Vec<ExtendedSpec>,
+    pub compose_components: Vec<ComposeComponentSpec>,
+    pub has_int_action: bool,
     priv default_keys: Set<str>,
     priv on_release_fns: Map<str, (bool, bool)>,
     priv companion_fns: Map<str, Vec<OverrideSpec>>,
@@ -290,6 +312,46 @@ priv fn parse_extend_attr(tokens: [Token], has_parens: bool, start: u64, end: u6
     base
 }
 
+priv fn parse_implements_attr(tokens: [Token], has_parens: bool, start: u64, end: u64) -> Vec<str> fails { BindgenError } {
+    if !has_parens {
+        fail .InvalidDirective { message: "malformed `@java.implements` attribute: expected `(\"iface\", ...)`" }
+    }
+    let out: Vec<str> = []
+    let estart = start
+    for k in start..=end {
+        if k == end || tok_is_punct(tokens, k, ",") {
+            if k == estart {
+                if k == end { break }
+                fail .InvalidDirective { message: "empty entry in `@java.implements` attribute" }
+            }
+            let elen = k - estart
+            let raw = if elen == 1u64 {
+                tok_str_lit(tokens, estart) ?? {
+                    fail .InvalidDirective { message: "malformed `@java.implements` entry: expected string literal" }
+                }
+            } else if elen == 3u64 && tok_is_punct(tokens, estart + 1u64, ":") {
+                tok_str_lit(tokens, estart + 2u64) ?? {
+                    fail .InvalidDirective { message: "malformed `@java.implements` entry: expected string literal after `:`" }
+                }
+            } else {
+                fail .InvalidDirective { message: "malformed `@java.implements` entry: expected string literal or `key: \"...\"`" }
+            }
+            for part in raw.split(",") {
+                let iface = part.trim()
+                if iface.is_empty() {
+                    fail .InvalidDirective { message: "`@java.implements` interface name cannot be empty" }
+                }
+                out.push(move iface)
+            }
+            estart = k + 1
+        }
+    }
+    if out.is_empty() {
+        fail .InvalidDirective { message: "`@java.implements` requires at least one interface name" }
+    }
+    out
+}
+
 priv fn parse_override_spec(move meth: str, spec: str) -> DeclaredOverride fails { BindgenError } {
     let trimmed = spec.trim()
     if trimmed == "before" || trimmed == "after" || trimmed == "never" {
@@ -423,6 +485,54 @@ priv fn classify_ref_field(ty: str) -> Option<RefFieldKind> {
     } else {
         .None
     }
+}
+
+priv fn parse_raw_field_slice(tokens: [Token], start: u64, end: u64) -> Option<ComposeField> {
+    let i = start
+    while i < end && (tok_is_ident(tokens, i, "pub") || tok_is_ident(tokens, i, "priv")) {
+        i += 1
+    }
+    let name = tok_ident(tokens, i)?
+    i += 1
+    if !tok_is_punct(tokens, i, ":") {
+        return .None
+    }
+    let ty = join_type_tokens(tokens, i + 1, end)
+    .Some(ComposeField { name: move name, type_str: move ty })
+}
+
+priv fn parse_struct_all_fields(tokens: [Token], open_brace: u64) -> Vec<ComposeField> {
+    let out: Vec<ComposeField> = []
+    let close = skip_balanced_braces(tokens, open_brace)
+    if close >= tokens.len() {
+        return out
+    }
+    let fstart = open_brace + 1
+    let angle = 0u64
+    let bracket = 0u64
+    let paren = 0u64
+    for k in (open_brace + 1)..close {
+        if tok_is_punct(tokens, k, "<") { angle += 1 }
+        else if tok_is_punct(tokens, k, ">") && angle > 0 { angle -= 1 }
+        else if tok_is_punct(tokens, k, "[") { bracket += 1 }
+        else if tok_is_punct(tokens, k, "]") && bracket > 0 { bracket -= 1 }
+        else if tok_is_punct(tokens, k, "(") { paren += 1 }
+        else if tok_is_punct(tokens, k, ")") && paren > 0 { paren -= 1 }
+        else if tok_is_punct(tokens, k, ",") && angle == 0 && bracket == 0 && paren == 0 {
+            if k > fstart {
+                if parse_raw_field_slice(tokens, fstart, k) is .Some(cf) {
+                    out.push(move cf)
+                }
+            }
+            fstart = k + 1
+        }
+    }
+    if close > fstart {
+        if parse_raw_field_slice(tokens, fstart, close) is .Some(cf) {
+            out.push(move cf)
+        }
+    }
+    out
 }
 
 priv fn parse_field_slice(tokens: [Token], start: u64, end: u64) -> Option<RefField> {
@@ -660,7 +770,7 @@ priv fn parse_fn_header(tokens: [Token], fn_idx: u64) -> Option<RawFnHeader> {
         if tok_is_ident(tokens, cur, "needs") && tok_is_punct(tokens, cur + 1, "{") {
             let bclose = skip_balanced_braces(tokens, cur + 1)
             for k in (cur + 2)..bclose {
-                if tok_is_ident(tokens, k, "Jni") {
+                if tok_is_ident(tokens, k, "Jni") || tok_is_ident(tokens, k, "Ui") {
                     needs_jni = true
                 }
             }
@@ -708,6 +818,8 @@ pub fn SourceScan.new() -> SourceScan {
         dotted_paths: [],
         identifiers: Set.new(),
         extended: [],
+        compose_components: [],
+        has_int_action: false,
         default_keys: Set.new(),
         on_release_fns: Map.new(),
         companion_fns: Map.new(),
@@ -750,7 +862,9 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
     let tokens = tokenize(code)
     let cur_ns = ""
     let pending_extend: Option<str> = .None
+    let pending_implements: Vec<str> = []
     let pending_lambda = false
+    let pending_compose = false
     let pending_overrides: Vec<DeclaredOverride> = []
     let has_pending_override_attr = false
     let i = 0u64
@@ -779,7 +893,7 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                 if has_parens {
                     let close = skip_balanced_parens(tokens, j)
                     if close >= tokens.len() {
-                        if attr_path == "java.extend" || attr_path == "java.override" || attr_path == "java.lambda" {
+                        if attr_path == "java.extend" || attr_path == "java.implements" || attr_path == "java.override" || attr_path == "java.lambda" || attr_path == "java.compose" {
                             fail .InvalidDirective { message: "unterminated `@$attr_path` attribute" }
                         }
                         next_i = tokens.len()
@@ -793,27 +907,45 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     if pending_extend.is_some() {
                         fail .InvalidDirective { message: "duplicate `@java.extend` attribute" }
                     }
-                    if pending_lambda {
-                        fail .InvalidDirective { message: "`@java.extend` cannot be combined with `@java.lambda`" }
+                    if pending_lambda || pending_compose {
+                        fail .InvalidDirective { message: "`@java.extend` cannot be combined with `@java.lambda` or `@java.compose`" }
                     }
                     pending_extend = .Some(parse_extend_attr(tokens, has_parens, arg_start, arg_end)?)
+                } else if attr_path == "java.implements" {
+                    if pending_lambda || pending_compose {
+                        fail .InvalidDirective { message: "`@java.implements` cannot be combined with `@java.lambda` or `@java.compose`" }
+                    }
+                    for iface in parse_implements_attr(tokens, has_parens, arg_start, arg_end)? {
+                        pending_implements.push(iface.clone())
+                    }
                 } else if attr_path == "java.lambda" {
                     if pending_lambda {
                         fail .InvalidDirective { message: "duplicate `@java.lambda` attribute" }
                     }
-                    if pending_extend.is_some() || has_pending_override_attr {
-                        fail .InvalidDirective { message: "`@java.lambda` cannot be combined with `@java.extend` or `@java.override`" }
+                    if pending_extend.is_some() || has_pending_override_attr || pending_compose || !pending_implements.is_empty() {
+                        fail .InvalidDirective { message: "`@java.lambda` cannot be combined with `@java.extend`, `@java.implements`, `@java.override`, or `@java.compose`" }
                     }
                     if has_parens && arg_end > arg_start {
                         fail .InvalidDirective { message: "`@java.lambda` takes no arguments (arity is inferred from `.call(...)`)" }
                     }
                     pending_lambda = true
+                } else if attr_path == "java.compose" {
+                    if pending_compose {
+                        fail .InvalidDirective { message: "duplicate `@java.compose` attribute" }
+                    }
+                    if pending_extend.is_some() || has_pending_override_attr || pending_lambda || !pending_implements.is_empty() {
+                        fail .InvalidDirective { message: "`@java.compose` cannot be combined with `@java.extend`, `@java.implements`, `@java.override`, or `@java.lambda`" }
+                    }
+                    if has_parens && arg_end > arg_start {
+                        fail .InvalidDirective { message: "`@java.compose` takes no arguments" }
+                    }
+                    pending_compose = true
                 } else if attr_path == "java.override" {
                     if has_pending_override_attr {
                         fail .InvalidDirective { message: "duplicate `@java.override` attribute on the same struct" }
                     }
-                    if pending_lambda {
-                        fail .InvalidDirective { message: "`@java.override` cannot be combined with `@java.lambda` (define `.call(...)` instead)" }
+                    if pending_lambda || pending_compose {
+                        fail .InvalidDirective { message: "`@java.override` cannot be combined with `@java.lambda` or `@java.compose`" }
                     }
                     has_pending_override_attr = true
                     pending_overrides = parse_override_attr(tokens, has_parens, arg_start, arg_end)?
@@ -843,7 +975,9 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                     scan.namespace_name = cur_ns.clone()
                 }
                 pending_extend = .None
+                pending_implements = []
                 pending_lambda = false
+                pending_compose = false
                 pending_overrides = []
                 has_pending_override_attr = false
                 i = j
@@ -857,16 +991,34 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                         } else {
                             []
                         }
+                        let all_fields = if tok_is_punct(tokens, i + 2, "{") {
+                            parse_struct_all_fields(tokens, i + 2)
+                        } else {
+                            []
+                        }
+                        for fld in all_fields {
+                            let (_, inner_ty) = unwrap_option_type(fld.type_str)
+                            if inner_ty.contains(".") {
+                                scan.dotted_paths.push(inner_ty)
+                            }
+                        }
+                        let extra_ifaces = std.mem.take(mut pending_implements)
+                        for extra in extra_ifaces {
+                            scan.dotted_paths.push(extra.clone())
+                        }
                         scan.extended.push(ExtendedSpec {
                             blood_namespace: cur_ns.clone(),
                             blood_type: move struct_name,
                             base_java: move base_java,
+                            extra_interfaces: move extra_ifaces,
                             is_lambda: false,
+                            is_compose_restart: false,
                             has_default: false,
                             has_on_release: false,
                             on_release_mut: false,
                             on_release_needs_jni: false,
                             ref_fields: move ref_fields,
+                            all_fields: move all_fields,
                             overrides: [],
                         })
                         scan.pending_declared.push(std.mem.take(mut pending_overrides))
@@ -876,34 +1028,74 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                         } else {
                             []
                         }
+                        let all_fields = if tok_is_punct(tokens, i + 2, "{") {
+                            parse_struct_all_fields(tokens, i + 2)
+                        } else {
+                            []
+                        }
+                        for fld in all_fields {
+                            let (_, inner_ty) = unwrap_option_type(fld.type_str)
+                            if inner_ty.contains(".") {
+                                scan.dotted_paths.push(inner_ty)
+                            }
+                        }
                         scan.extended.push(ExtendedSpec {
                             blood_namespace: cur_ns.clone(),
                             blood_type: move struct_name,
                             base_java: "",
+                            extra_interfaces: [],
                             is_lambda: true,
+                            is_compose_restart: false,
                             has_default: false,
                             has_on_release: false,
                             on_release_mut: false,
                             on_release_needs_jni: false,
                             ref_fields: move ref_fields,
+                            all_fields: move all_fields,
                             overrides: [],
                         })
                         scan.pending_declared.push([])
-                    } else if has_pending_override_attr {
-                        fail .InvalidDirective { message: "`@java.override` on `$struct_name` requires `@java.extend`" }
+                    } else if pending_compose {
+                        let fields = if tok_is_punct(tokens, i + 2, "{") {
+                            parse_struct_all_fields(tokens, i + 2)
+                        } else {
+                            []
+                        }
+                        let ref_fields = if tok_is_punct(tokens, i + 2, "{") {
+                            parse_struct_ref_fields(tokens, i + 2)
+                        } else {
+                            []
+                        }
+                        scan.compose_components.push(ComposeComponentSpec {
+                            blood_namespace: cur_ns.clone(),
+                            blood_type: move struct_name,
+                            fields: move fields,
+                            ref_fields: move ref_fields,
+                            render_takes_composer: false,
+                            render_has_changed: false,
+                            render_has_fails: false,
+                            render_needs_jni: false,
+                            render_self_is_mut: false,
+                        })
+                    } else if has_pending_override_attr || !pending_implements.is_empty() {
+                        fail .InvalidDirective { message: "`@java.override` / `@java.implements` on `$struct_name` requires `@java.extend`" }
                     }
                     i += 2
                 } else {
                     pending_extend = .None
                     i += 1
                 }
+                pending_implements = []
                 pending_lambda = false
+                pending_compose = false
                 pending_overrides = []
                 has_pending_override_attr = false
             }
             .Ident { text } if text == "fn" => {
                 pending_extend = .None
+                pending_implements = []
                 pending_lambda = false
+                pending_compose = false
                 pending_overrides = []
                 has_pending_override_attr = false
                 if parse_fn_header(tokens, i) is .Some(hdr) {
@@ -942,7 +1134,9 @@ pub fn SourceScan.add_source(mut scan: SourceScan, code: str) fails { BindgenErr
                 if text == "enum" || text == "const" || text == "test" || text == "trait" || text == "impl" ||
                    text == "service" || text == "layer" || text == "linear" {
                     pending_extend = .None
+                    pending_implements = []
                     pending_lambda = false
+                    pending_compose = false
                     pending_overrides = []
                     has_pending_override_attr = false
                 }
@@ -1062,6 +1256,153 @@ pub fn SourceScan.finalize(mut scan: SourceScan) fails { BindgenError } {
                 }
             }
         }
+    }
+
+    for idx in 0..scan.compose_components.len() {
+        let comp_ns = scan.compose_components[idx].blood_namespace.clone()
+        let ty = scan.compose_components[idx].blood_type.clone()
+        let fkey = fn_key(comp_ns, ty, "render")
+        let matched = scan.companion_fns.get_view(fkey) ?? {
+            fail .InvalidDirective {
+                message: "`@java.compose` struct `$ty` requires a companion `pub fn $ty.render(me: $ty, composer: androidx.compose.runtime.Composer[, changed: i32])`",
+            }
+        }
+        if matched.len() != 1u64 {
+            fail .InvalidDirective {
+                message: "`@java.compose` struct `$ty` must define exactly one `pub fn $ty.render(...)`",
+            }
+        }
+        let ov = matched[0].clone()
+        if ov.has_this {
+            fail .InvalidDirective {
+                message: "`@java.compose` `$ty.render(...)` cannot name a parameter `this`",
+            }
+        }
+        let n_params = ov.params.len()
+        let valid_sig = if n_params == 0u64 {
+            true
+        } else if n_params == 1u64 {
+            is_composer_type_str(ov.params[0u64].type_str)
+        } else if n_params == 2u64 {
+            is_composer_type_str(ov.params[0u64].type_str) && ov.params[1u64].type_str == "i32"
+        } else {
+            false
+        }
+        if !valid_sig {
+            fail .InvalidDirective {
+                message: "`@java.compose` `$ty.render(...)` must take `(me: $ty)`, `(me: $ty, composer: androidx.compose.runtime.Composer)`, or `(..., composer, changed: i32)`",
+            }
+        }
+        scan.compose_components[idx].render_takes_composer = n_params >= 1u64
+        scan.compose_components[idx].render_has_changed = n_params == 2u64
+        scan.compose_components[idx].render_has_fails = ov.has_fails
+        scan.compose_components[idx].render_needs_jni = ov.needs_jni
+        scan.compose_components[idx].render_self_is_mut = ov.self_is_mut
+
+        let restart_all_fields: Vec<ComposeField> = []
+        for fld in scan.compose_components[idx].fields {
+            let (_, inner_ty) = unwrap_option_type(fld.type_str)
+            if inner_ty.contains(".") {
+                scan.dotted_paths.push(inner_ty)
+            }
+            restart_all_fields.push(ComposeField {
+                name: "payload.${fld.name}",
+                type_str: fld.type_str.clone(),
+            })
+        }
+        scan.dotted_paths.push("androidx.compose.runtime.Composer")
+        scan.dotted_paths.push("androidx.compose.runtime.ScopeUpdateScope")
+        scan.dotted_paths.push("kotlin.jvm.functions.Function2")
+        scan.dotted_paths.push("kotlin.Unit")
+
+        let restart_ty = "${ty}_NsRestart"
+        let restart_ov = OverrideSpec {
+            blood_type: restart_ty.clone(),
+            blood_method: "call",
+            self_is_mut: false,
+            has_this: true,
+            this_type: "kotlin.jvm.functions.Function2",
+            params: [ParsedParam {
+                name: "composer",
+                type_str: "androidx.compose.runtime.Composer",
+                is_option: false,
+            }],
+            ret_type: "",
+            ret_is_option: false,
+            has_fails: true,
+            needs_jni: true,
+            explicit_java_sig: .Some(kotlin_function_invoke_sig(2u64)),
+            call_super: .Some(ns.sbg.CallSuper.Never),
+            is_lambda: true,
+            lambda_composable: true,
+        }
+        scan.extended.push(ExtendedSpec {
+            blood_namespace: move comp_ns,
+            blood_type: move restart_ty,
+            base_java: "kotlin.jvm.functions.Function2",
+            extra_interfaces: [],
+            is_lambda: true,
+            is_compose_restart: true,
+            has_default: false,
+            has_on_release: false,
+            on_release_mut: false,
+            on_release_needs_jni: false,
+            ref_fields: [],
+            all_fields: move restart_all_fields,
+            overrides: [move restart_ov],
+        })
+    }
+
+    let wants_int_action = for dp in scan.dotted_paths {
+        if dp == "compose.inc" || dp == "compose.dec" || dp == "compose.add_int" ||
+           dp == "compose.set_int" || dp == "compose.toggle_int" {
+            break true
+        }
+    } else {
+        false
+    }
+    if wants_int_action {
+        scan.has_int_action = true
+        scan.dotted_paths.push("androidx.compose.runtime.MutableIntState")
+        scan.dotted_paths.push("androidx.compose.runtime.Composer")
+        scan.dotted_paths.push("kotlin.jvm.functions.Function0")
+        scan.dotted_paths.push("kotlin.Unit")
+        let act_ns = scan.namespace_name.clone()
+        let act_ov = OverrideSpec {
+            blood_type: "NsIntAction",
+            blood_method: "call",
+            self_is_mut: false,
+            has_this: false,
+            this_type: "",
+            params: [],
+            ret_type: "",
+            ret_is_option: false,
+            has_fails: true,
+            needs_jni: true,
+            explicit_java_sig: .Some(kotlin_function_invoke_sig(0u64)),
+            call_super: .Some(ns.sbg.CallSuper.Never),
+            is_lambda: true,
+            lambda_composable: false,
+        }
+        scan.extended.push(ExtendedSpec {
+            blood_namespace: move act_ns,
+            blood_type: "NsIntAction",
+            base_java: "kotlin.jvm.functions.Function0",
+            extra_interfaces: [],
+            is_lambda: true,
+            is_compose_restart: false,
+            has_default: false,
+            has_on_release: false,
+            on_release_mut: false,
+            on_release_needs_jni: false,
+            ref_fields: [],
+            all_fields: [
+                ComposeField { name: "target", type_str: "androidx.compose.runtime.MutableIntState" },
+                ComposeField { name: "op", type_str: "i32" },
+                ComposeField { name: "arg", type_str: "i32" },
+            ],
+            overrides: [move act_ov],
+        })
     }
 }
 

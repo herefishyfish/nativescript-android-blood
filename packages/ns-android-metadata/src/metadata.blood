@@ -913,6 +913,33 @@ pub fn Metadata.kotlin_alias(m: Metadata, class_id: u32, jvm_name: str, jvm_desc
     }
 }
 
+pub fn Metadata.class_stability(m: Metadata, class_id: u32) -> Option<ComposeStability> {
+    match m.compose_facts {
+        .Some(cf) => cf.class_stability(m.class_jni_name(class_id)),
+        .None => .None,
+    }
+}
+
+pub fn Metadata.class_is_compose_stable(m: Metadata, class_id: u32) -> bool {
+    match m.class_stability(class_id) {
+        .Some(s) => s.is_stable(),
+        .None => false,
+    }
+}
+
+pub fn Metadata.modifier_extensions(m: Metadata) -> Vec<ModifierExtFact> {
+    match m.compose_facts {
+        .Some(cf) => {
+            let out: Vec<ModifierExtFact> = []
+            for ext in cf.modifier_extensions {
+                out.push(ext.clone_fact())
+            }
+            out
+        }
+        .None => [],
+    }
+}
+
 pub fn Metadata.class_instance_methods(m: Metadata, id: u32) -> Vec<MethodInfo> {
     let out: Vec<MethodInfo> = []
     let raw = try_members(m, id) ?? return out
